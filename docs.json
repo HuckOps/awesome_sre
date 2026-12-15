@@ -78,11 +78,101 @@
       },
       {
         "group": "第二卷 网络与系统服务",
-        "pages": ["vol2-network"]
+        "pages": [
+          "vol2-network",
+          {
+            "group": "第一篇 网络协议基础",
+            "pages": [
+              "vol2-network/chapters/ch00-intro",
+              "vol2-network/chapters/ch01-tcpip",
+              "vol2-network/chapters/ch02-network-tools",
+              "vol2-network/chapters/ch03-dns"
+            ]
+          },
+          {
+            "group": "第二篇 Web 服务与加密",
+            "pages": [
+              "vol2-network/chapters/ch04-http",
+              "vol2-network/chapters/ch05-tls",
+              "vol2-network/chapters/ch06-certbot",
+              "vol2-network/chapters/ch07-ssh"
+            ]
+          },
+          {
+            "group": "第三篇 反向代理与系统服务",
+            "pages": [
+              "vol2-network/chapters/ch08-nginx-proxy",
+              "vol2-network/chapters/ch09-load-balancing",
+              "vol2-network/chapters/ch10-time-sync",
+              "vol2-network/chapters/ch11-logs"
+            ]
+          },
+          {
+            "group": "第四篇 云上运维与自动化",
+            "pages": [
+              "vol2-network/chapters/ch12-cloud-network",
+              "vol2-network/chapters/ch13-ansible",
+              "vol2-network/chapters/ch14-monitoring",
+              "vol2-network/chapters/ch15-web-deploy"
+            ]
+          },
+          {
+            "group": "附录",
+            "pages": [
+              "vol2-network/chapters/app-a-cheatsheet",
+              "vol2-network/chapters/app-b-troubleshooting"
+            ]
+          }
+        ]
       },
       {
         "group": "第三卷 数据库与中间件",
-        "pages": ["vol3-database"]
+        "pages": [
+          "vol3-database",
+          {
+            "group": "第一篇 数据库入门",
+            "pages": [
+              "vol3-database/chapters/ch00-intro",
+              "vol3-database/chapters/ch01-db-basics",
+              "vol3-database/chapters/ch02-sql-basics",
+              "vol3-database/chapters/ch03-mariadb-setup",
+              "vol3-database/chapters/ch04-backup-restore"
+            ]
+          },
+          {
+            "group": "第二篇 运维进阶",
+            "pages": [
+              "vol3-database/chapters/ch05-db-security",
+              "vol3-database/chapters/ch06-slow-queries",
+              "vol3-database/chapters/ch07-replication",
+              "vol3-database/chapters/ch08-db-monitoring"
+            ]
+          },
+          {
+            "group": "第三篇 缓存与中间件",
+            "pages": [
+              "vol3-database/chapters/ch09-redis-intro",
+              "vol3-database/chapters/ch10-cache-pitfalls",
+              "vol3-database/chapters/ch11-redis-persistence",
+              "vol3-database/chapters/ch12-message-queue"
+            ]
+          },
+          {
+            "group": "第四篇 综合实战",
+            "pages": [
+              "vol3-database/chapters/ch13-disaster-recovery",
+              "vol3-database/chapters/ch14-wordpress",
+              "vol3-database/chapters/ch15-load-testing"
+            ]
+          },
+          {
+            "group": "附录",
+            "pages": [
+              "vol3-database/chapters/app-a-cheatsheet",
+              "vol3-database/chapters/app-b-db-incidents"
+            ]
+          }
+        ]
       },
       {
         "group": "第四卷 Docker & Kubernetes",
