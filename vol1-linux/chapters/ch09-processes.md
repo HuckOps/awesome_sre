@@ -59,17 +59,11 @@ Linux 创建新进程的经典两步是 **fork + exec**：
 
 shell 执行 `sleep 100` 的完整过程：
 
-```text
- 你的 shell (PID 2580)
-      │  你敲下：sleep 100 并回车
-      ▼
- fork() ──► 内核复制出一个子进程 (PID 3105，暂时还是 shell 的拷贝)
-      │
-      │  子进程 exec("/usr/bin/sleep", "100")
-      ▼
- 子进程「变身」为 sleep (PID 3105)，数 100 秒后退出
-      │
-      ▼  父进程 wait() 回收子进程，拿到退出码，回到提示符
+```mermaid
+flowchart TD
+    S["你的 shell（PID 2580）"] -->|"你敲下 sleep 100 并回车"| F["fork()：内核复制出子进程<br/>PID 3105，暂时还是 shell 的拷贝"]
+    F -->|"子进程执行 exec(/usr/bin/sleep, 100)"| X["子进程「变身」为 sleep（PID 不变）<br/>数 100 秒后退出"]
+    X -->|"父进程 wait() 回收子进程，拿到退出码"| P["回到提示符"]
 ```
 
 > **SRE 贴士**：写运维脚本时，`$$` 是当前 shell 的 PID，`$PPID` 是父进程的 PID（详见第 14 章《Shell 脚本入门》）。理解了 fork/exec 就能理解两件事：为什么 systemd 是 1 号进程且是万进程之祖；为什么孤儿进程会被 1 号进程「收养」并回收——父进程死了，子进程的 PPID 就变成 1，不会没人管。

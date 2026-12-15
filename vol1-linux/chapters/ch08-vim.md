@@ -54,14 +54,17 @@ vim 最核心的设计是**模式（Mode）**：同一个按键，在不同模�
 
 **模式切换简图**：
 
-```text
-              按 i / a / o（要打字了）
-普通模式 ─────────────────────────► 插入模式
-   ▲ ◄─────────────────────────────── 按 Esc
-   │
-   │ 按 :（要下指令了）
-   ▼
-命令行模式 ────── 按回车执行完 ──────► 自动回到普通模式
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "普通模式（启动默认）" as Normal
+    state "插入模式（底部显示 -- INSERT --）" as Insert
+    state "命令行模式（左下角显示冒号）" as Cmdline
+    [*] --> Normal
+    Normal --> Insert: 按 i / a / o（要打字了）
+    Insert --> Normal: 按 Esc
+    Normal --> Cmdline: 按 : 冒号（要下指令了）
+    Cmdline --> Normal: 回车执行完指令（如 :wq）自动回到普通
 ```
 
 配一句口诀：**打字按 i，说完按 Esc；下指令冒号开头；迷路按两下 Esc。**

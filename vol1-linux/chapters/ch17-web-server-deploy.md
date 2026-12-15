@@ -35,21 +35,14 @@ title: "第 17 章 综合实战：从零部署并加固一个 Web 服务"
 
 一句话说清访问路径：读者 → 端口发布/HTTPS 链接 → 云电脑 nginx → /srv/www 静态目录。
 
-用 ASCII 图画出来：
+画出这张图：
 
-```text
-读者浏览器
-   │  ① 打开 instabox port publish 生成的 HTTPS 公网链接
-   ▼
-instabox 平台（公网入口，把流量转发进云电脑）
-   │  ② 平台隧道转发
-   ▼
-InstaBox 云电脑（Debian 13）
-   ├─ ufw 防火墙：门卫，只放行必要的端口
-   ├─ fail2ban：巡逻队，盯日志，乱试密码就封 IP
-   └─ nginx：服务员，监听 80（教学主站点）与 8081（演示发布）
-        ├─ /srv/www/index.html  → 官网首页
-        └─ location /health     → 健康检查 JSON
+```mermaid
+flowchart TD
+    U["读者浏览器"] -->|"① 打开 instabox port publish 生成的 HTTPS 公网链接"| P["instabox 平台（公网入口，把流量转发进云电脑）"]
+    P -->|"② 平台隧道转发"| N["InstaBox 云电脑（Debian 13）· nginx<br/>监听 80（教学主站点）与 8081（演示发布）<br/>外有 ufw 防火墙当门卫、fail2ban 当巡逻队"]
+    N -->|"静态页"| S["/srv/www/index.html：官网首页"]
+    N -->|"健康检查"| H["location /health：返回 JSON"]
 ```
 
 ### 17.1.3 需要准备的软件包
