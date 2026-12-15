@@ -176,7 +176,52 @@
       },
       {
         "group": "第四卷 Docker & Kubernetes",
-        "pages": ["vol4-docker-k8s"]
+        "pages": [
+          "vol4-docker-k8s",
+          {
+            "group": "第一篇 容器入门",
+            "pages": [
+              "vol4-docker-k8s/chapters/ch00-intro",
+              "vol4-docker-k8s/chapters/ch01-containers",
+              "vol4-docker-k8s/chapters/ch02-docker-install",
+              "vol4-docker-k8s/chapters/ch03-images-registry",
+              "vol4-docker-k8s/chapters/ch04-dockerfile"
+            ]
+          },
+          {
+            "group": "第二篇 容器运维",
+            "pages": [
+              "vol4-docker-k8s/chapters/ch05-data-network",
+              "vol4-docker-k8s/chapters/ch06-compose",
+              "vol4-docker-k8s/chapters/ch07-ops",
+              "vol4-docker-k8s/chapters/ch08-security"
+            ]
+          },
+          {
+            "group": "第三篇 Kubernetes 入门",
+            "pages": [
+              "vol4-docker-k8s/chapters/ch09-k8s-what",
+              "vol4-docker-k8s/chapters/ch10-cluster",
+              "vol4-docker-k8s/chapters/ch11-pod-deployment",
+              "vol4-docker-k8s/chapters/ch12-service-ingress"
+            ]
+          },
+          {
+            "group": "第四篇 实战与生态",
+            "pages": [
+              "vol4-docker-k8s/chapters/ch13-config-storage",
+              "vol4-docker-k8s/chapters/ch14-wordpress-k8s",
+              "vol4-docker-k8s/chapters/ch15-scaling-ecosystem"
+            ]
+          },
+          {
+            "group": "附录",
+            "pages": [
+              "vol4-docker-k8s/chapters/app-a-cheatsheet",
+              "vol4-docker-k8s/chapters/app-b-incidents"
+            ]
+          }
+        ]
       },
       {
         "group": "第五卷 可观测性",

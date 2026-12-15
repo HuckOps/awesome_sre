@@ -26,7 +26,7 @@ SRE（Site Reliability Engineering，站点可靠性工程师）日常打交道�
 | 第一卷 | Linux（从零到实战） | 🔄 编写中 |
 | 第二卷 | 网络与系统服务 | ✅ 全卷完成 |
 | 第三卷 | 数据库与中间件 | 🔄 编写中 |
-| 第四卷 | Docker & Kubernetes | 📋 待规划 |
+| 第四卷 | Docker & Kubernetes | ✅ 全卷完成 |
 | 第五卷 | 可观测性 | 📋 待规划 |
 | 第六卷 | SRE 实战（值班/复盘/容量/压测） | 📋 待规划 |
 
