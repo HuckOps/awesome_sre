@@ -1,5 +1,6 @@
 ﻿---
 title: "第 1 章 搭建实验环境：InstaBox 云电脑"
+sidebarTitle: "第 1 章 搭建实验环境"
 ---
 
 # 第 1 章 搭建实验环境：InstaBox 云电脑

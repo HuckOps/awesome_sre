@@ -1,5 +1,6 @@
 ﻿---
 title: "附录 D 备选方案：VMware + Ubuntu 本地虚拟机"
+sidebarTitle: "附录 D VMware 备选方案"
 ---
 
 # 附录 D 备选方案：VMware + Ubuntu 本地虚拟机

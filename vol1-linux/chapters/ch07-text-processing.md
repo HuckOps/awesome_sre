@@ -1,5 +1,6 @@
 ﻿---
 title: "第 7 章 文本处理：grep / sed / awk"
+sidebarTitle: "第 7 章 文本处理"
 ---
 
 # 第 7 章 文本处理：grep / sed / awk

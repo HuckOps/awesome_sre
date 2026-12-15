@@ -1,5 +1,6 @@
 ﻿---
 title: "附录 C 术语表"
+sidebarTitle: "附录 C 术语表"
 ---
 
 # 附录 C 术语表

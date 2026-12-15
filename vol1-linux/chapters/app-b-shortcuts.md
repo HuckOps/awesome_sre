@@ -1,5 +1,6 @@
 ﻿---
 title: "附录 B 常用快捷键与 vim 技巧"
+sidebarTitle: "附录 B 快捷键与 vim"
 ---
 
 # 附录 B 常用快捷键与 vim 技巧

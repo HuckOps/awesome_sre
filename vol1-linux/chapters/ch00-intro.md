@@ -1,5 +1,6 @@
 ﻿---
 title: "第 0 章 导读：什么是 SRE，为什么要从 Linux 开始"
+sidebarTitle: "第 0 章 导读"
 ---
 
 # 第 0 章 导读：什么是 SRE，为什么要从 Linux 开始

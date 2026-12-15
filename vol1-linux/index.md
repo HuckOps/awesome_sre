@@ -1,5 +1,6 @@
 ﻿---
 title: "第一卷 Linux"
+sidebarTitle: "卷首语"
 description: "SRE 运维工程师修炼之路 · 第一卷 Linux，从零基础到实战"
 ---
 

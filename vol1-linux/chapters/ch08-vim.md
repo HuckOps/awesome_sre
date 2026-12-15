@@ -1,5 +1,6 @@
 ﻿---
 title: "第 8 章 vim 编辑器"
+sidebarTitle: "第 8 章 vim 编辑器"
 ---
 
 # 第 8 章 vim 编辑器

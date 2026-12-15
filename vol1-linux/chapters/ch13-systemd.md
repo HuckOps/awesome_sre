@@ -1,5 +1,6 @@
 ﻿---
 title: "第 13 章 systemd 与服务管理"
+sidebarTitle: "第 13 章 systemd 与服务"
 ---
 
 # 第 13 章 systemd 与服务管理

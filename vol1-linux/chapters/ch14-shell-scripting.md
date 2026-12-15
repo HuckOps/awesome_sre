@@ -1,5 +1,6 @@
 ﻿---
 title: "第 14 章 Shell 脚本入门"
+sidebarTitle: "第 14 章 Shell 脚本"
 ---
 
 # 第 14 章 Shell 脚本入门

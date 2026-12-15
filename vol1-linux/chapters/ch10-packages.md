@@ -1,5 +1,6 @@
 ﻿---
 title: "第 10 章 软件包管理：apt 与 dpkg"
+sidebarTitle: "第 10 章 软件包管理"
 ---
 
 # 第 10 章 软件包管理：apt 与 dpkg
