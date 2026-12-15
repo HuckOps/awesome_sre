@@ -14,61 +14,55 @@
         "pages": ["index"]
       },
       {
+        "group": "第〇卷 基础",
+        "pages": [
+          "vol0-foundation",
+          "vol0-foundation/chapters/ch01-server-basics",
+          "vol0-foundation/chapters/ch02-sre-methods",
+          "vol0-foundation/chapters/ch03-sre-team",
+          "vol0-foundation/chapters/ch04-tech-english"
+        ]
+      },
+      {
         "group": "第一卷 Linux",
         "pages": [
           "vol1-linux",
           {
-            "group": "第一篇 导读与准备",
+            "group": "第一篇 入门",
             "pages": [
               "vol1-linux/chapters/ch00-intro",
-              "vol1-linux/chapters/ch01-setup",
+              "vol1-linux/chapters/ch01-instabox",
               "vol1-linux/chapters/ch02-computer-basics",
               "vol1-linux/chapters/ch03-first-login"
             ]
           },
           {
-            "group": "第二篇 命令行基础",
+            "group": "第二篇 基础命令",
             "pages": [
               "vol1-linux/chapters/ch04-shell-and-fs",
               "vol1-linux/chapters/ch05-file-ops",
-              "vol1-linux/chapters/ch06-users-permissions"
-            ]
-          },
-          {
-            "group": "第三篇 文本、编辑器与进程",
-            "pages": [
+              "vol1-linux/chapters/ch06-users-permissions",
               "vol1-linux/chapters/ch07-text-processing",
-              "vol1-linux/chapters/ch08-vim",
-              "vol1-linux/chapters/ch09-processes"
+              "vol1-linux/chapters/ch08-vim"
             ]
           },
           {
-            "group": "第四篇 软件包与存储",
+            "group": "第三篇 系统管理",
             "pages": [
+              "vol1-linux/chapters/ch09-processes",
               "vol1-linux/chapters/ch10-packages",
-              "vol1-linux/chapters/ch11-disk-storage"
-            ]
-          },
-          {
-            "group": "第五篇 网络与服务管理",
-            "pages": [
+              "vol1-linux/chapters/ch11-disk-storage",
               "vol1-linux/chapters/ch12-network",
-              "vol1-linux/chapters/ch13-systemd"
-            ]
-          },
-          {
-            "group": "第六篇 脚本与自动化运维",
-            "pages": [
+              "vol1-linux/chapters/ch13-systemd",
               "vol1-linux/chapters/ch14-shell-scripting",
               "vol1-linux/chapters/ch15-cron-logs",
               "vol1-linux/chapters/ch16-firewall-backup"
             ]
           },
           {
-            "group": "第七篇 综合实战",
+            "group": "第四篇 综合实战",
             "pages": [
-              "vol1-linux/chapters/ch17-web-server-deploy",
-              "vol1-linux/chapters/ch19-instabox-cloud"
+              "vol1-linux/chapters/ch17-web-server-deploy"
             ]
           },
           {
@@ -76,7 +70,8 @@
             "pages": [
               "vol1-linux/chapters/app-a-cheatsheet",
               "vol1-linux/chapters/app-b-shortcuts",
-              "vol1-linux/chapters/app-c-glossary"
+              "vol1-linux/chapters/app-c-glossary",
+              "vol1-linux/chapters/app-d-vmware-local"
             ]
           }
         ]
