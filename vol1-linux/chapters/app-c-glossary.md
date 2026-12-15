@@ -4,7 +4,7 @@ title: "附录 C 术语表"
 
 # 附录 C 术语表
 
-本附录收录全卷涉及的约 80 条中英对照术语，按主题分组，每条附一句简短解释。初学者可将其作为阅读全书时的随手查表。
+本附录收录全卷 90 余条中英对照术语，按主题分组，每条附一句大白话解释。把它当全书随手查的"随身词典"：正文里蹦出一个眼生或不解的词，先来这里翻一下，再回正文继续。术语的讲法与正文保持一致（例如"软链接 = Windows 的快捷方式"）。
 
 ## C.1 SRE 与运维体系
 
@@ -14,10 +14,13 @@ title: "附录 C 术语表"
 | SLA | Service Level Agreement | 服务等级协议，服务提供方与用户之间关于可用性等指标的正式承诺。 |
 | SLO | Service Level Objective | 服务等级目标，SLA 中具体的、可衡量的目标值（如月可用性 99.9%）。 |
 | SLI | Service Level Indicator | 服务等级指标，衡量服务表现的具体指标（如请求成功率、延迟）。 |
+| 错误预算 | Error Budget | SLO 留下的"故障额度"：额度内放心发新功能做实验，花光了就停止发版、专心修质量——速度与稳定之间的平衡器。 |
+| MTTR | Mean Time To Recovery | 平均恢复时长，从故障发生到恢复可用的平均时间，越短越靠谱。 |
 | 鸟哥风格 | Bird-style | 鸟哥的私房菜式写作风格，命令讲透语法、逐参数解释、附常见错误解读。 |
 | 爆炸半径 | Blast Radius | 事故或变更可能影响的范围，越小越安全。 |
 | 最小权限 | Least Privilege | 每个账号/进程只拥有完成工作所必需的最小权限。 |
 | 可观测性 | Observability | 从系统外部输出（日志、指标、追踪）推断系统内部状态的能力。 |
+| 琐事 | Toil | 手工、重复、可自动化、无长期价值的运维工作；Google 的硬规矩是花在琐事上的时间不超过一半。 |
 | 变更记录 | Change Log | 对系统每一次配置、代码、基础设施变更的时间顺序记录。 |
 | 回滚 | Rollback | 将系统恢复到之前已知良好状态的操作。 |
 
@@ -47,7 +50,8 @@ title: "附录 C 术语表"
 | umask | User Mask | 新建文件的默认权限掩码，如 022 得 644/755。 |
 | 隐藏文件 | Hidden File | 以 `.` 开头的文件，`ls` 默认不显示。 |
 | 通配符 | Wildcard | `*`、`?`、`[]` 等用于匹配文件名的特殊字符。 |
-| 软链接 | Symbolic Link | 指向另一个路径的快捷方式，可跨分区。 |
+| 软链接 | Symbolic Link | 也叫符号链接，指向另一个路径的"快捷方式"，可跨分区；源文件一删它就悬空。 |
+| 悬空链接 | Dangling Symlink | 软链接指向的源文件被删除后的状态：名字还在，访问即报 No such file or directory。 |
 | 硬链接 | Hard Link | 指向同一 inode 的另一个目录项，不可跨分区。 |
 | inode | Index Node | 文件系统内部对文件元数据的索引节点。 |
 | 重定向 | Redirection | 把命令输出写入文件或从文件读取输入，如 `>`、`<`。 |
@@ -79,10 +83,10 @@ title: "附录 C 术语表"
 | 正则表达式 | Regular Expression | 用于模式匹配的字符串，如 `^$`、`*+?`。 |
 | 定界符 | Delimiter | sed 中分隔替换模式的字符，默认 `/`。 |
 | 贪婪匹配 | Greedy Match | 正则尽可能多匹配字符的行为。 |
-| 普通模式 | Normal Mode | vim 默认模式，用于导航和执行命令。 |
-| 插入模式 | Insert Mode | vim 用于输入文本的模式，按 `i`/`a`/`o` 进入。 |
+| 普通模式 | Normal Mode | vim 默认的"指挥模式"，按键即指令：移动、删除、复制、撤销。 |
+| 插入模式 | Insert Mode | vim 的"打字模式"，底部显示 `-- INSERT --`，按 `i`/`a`/`o` 进入。 |
 | 命令行模式 | Command-line Mode | vim 用于执行 `:w`/`:q` 等命令的模式，按 `:` 进入。 |
-| 可视化模式 | Visual Mode | vim 用于选中文本块的模式，按 `v`/`V`/`Ctrl-v` 进入。 |
+| 可视化模式 | Visual Mode | vim "先选中、再动手"的选区模式，按 `v`/`V`/`Ctrl-v` 进入。 |
 | 撤销 | Undo | 撤销上一次编辑操作，vim 按 `u`。 |
 | 重做 | Redo | 重新执行被撤销的操作，vim 按 `Ctrl-r`。 |
 | 寄存器 | Register | vim 用于存放复制/删除内容的缓冲区。 |
@@ -150,6 +154,7 @@ title: "附录 C 术语表"
 | systemd | Systemd | Linux 默认的 init 系统，PID 1，管理服务与启动。 |
 | Unit | Unit | systemd 的配置单元，如 service、timer、socket。 |
 | Service Unit | Service Unit | 定义一个后台服务的 unit 类型。 |
+| systemd timer | Timer Unit | systemd 的定时器单元（`.timer`），到点叫醒配套的 `.service`；单调（OnUnitActiveSec）与日历（OnCalendar）两种排班流派，`Persistent=true` 可补跑错过的触发。 |
 | Target | Target | systemd 的运行级别，如 multi-user.target。 |
 | daemon-reload | Daemon Reload | 修改 unit 文件后通知 systemd 重新读取配置。 |
 | journal | Journal | systemd 日志系统，由 journald 管理。 |
@@ -168,6 +173,7 @@ title: "附录 C 术语表"
 | pipefail | Pipe Fail | 管道中任何命令失败则整个管道失败。 |
 | cron | Cron | 定时任务守护进程，按 crontab 表达式执行命令。 |
 | crontab | Cron Table | 定时任务配置文件，五段式：分 时 日 月 周。 |
+| logrotate | Log Rotation | 日志轮转管家：定期把日志"切一刀、压起来、留几份、扔旧的"，防止磁盘被日志吃光。 |
 
 ## C.10 防火墙与备份
 
@@ -204,4 +210,14 @@ title: "附录 C 术语表"
 | Firecracker | Firecracker | AWS 开源的轻量级微型虚拟机监控程序，InstaBox 基于它。 |
 | microVM | MicroVM | 极小型虚拟机，启动快、隔离性强。 |
 | agent-browser | Agent Browser | InstaBox 默认模板，含 Docker、Node.js、Python 等工具链。 |
+
+## C.12 综合实战与 Web 服务（第 17 章）
+
+| 术语 | 英文 | 解释 |
+| --- | --- | --- |
+| nginx | Nginx | 高性能 Web 服务器，第 17 章用它部署静态站点与健康检查 API（本书真机版本 1.26.3）。 |
+| 站点配置 | Site Config | nginx 的站点文件，写在 `sites-available/`，在 `sites-enabled/` 做软链接即"启用"。 |
+| 健康检查 | Health Check | 定期探测服务是否存活的机制，如访问 `/health` 返回 `{"status":"ok"}`。 |
+| server_tokens | server_tokens | nginx 配置指令；设为 `off` 后响应头不再带版本号，减少版本信息泄露。 |
+| autoindex | Autoindex | nginx 的目录浏览开关；`off` 防止目录下的文件列表被访客一眼看光。 |
 

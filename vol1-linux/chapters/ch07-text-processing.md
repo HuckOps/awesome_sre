@@ -13,9 +13,9 @@ title: "第 7 章 文本处理：grep / sed / awk"
 
 ---
 
-## 6.1 为什么文本处理是 SRE 的命门
+## 7.1 为什么文本处理是 SRE 的命门
 
-先看一个典型的工作日切片。
+**这节解决什么问题：SRE 的大部分日常为什么是"处理文本"，而不是"配置系统"？** 先看一个典型的工作日切片。
 
 早上九点，业务方说「昨天下午有个接口偶发超时」。你手上有什么？有 Nginx 访问日志、容器标准输出、K8s 的事件（Event）记录、Pod 里吐出来的 JSON。全是文本。
 
@@ -31,11 +31,11 @@ Linux 设计哲学里有一条：**一切皆文件，而文件大多是文本**�
 
 ---
 
-## 6.2 重定向与管道回顾
+## 7.2 重定向与管道回顾
 
-第 4 章我们跑过第一条命令，也见过 `>`。这里系统讲一遍，因为后面每一步都要用。
+**这节解决什么问题：数据怎么在命令与文件、命令与命令之间流动？** 第 4 章我们跑过第一条命令，也见过 `>`。这里系统讲一遍，因为后面每一步都要用。
 
-每个进程默认打开三个文件描述符（File Descriptor）：
+每个进程默认打开三个文件描述符（File Descriptor，进程用来"拿号牌"访问文件的整数编号）：
 
 | 编号 | 名字 | 默认去向 |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ Linux 设计哲学里有一条：**一切皆文件，而文件大多是文本**�
 | 1 | 标准输出（stdout） | 终端屏幕 |
 | 2 | 标准错误（stderr） | 终端屏幕 |
 
-重定向（Redirection）就是改这些去向：
+重定向（Redirection，改输出的去向）就是改这些编号的去向：
 
 ```bash
 ls -l /etc > out.txt        # 标准输出写入 out.txt（覆盖）
@@ -57,13 +57,13 @@ cat < /etc/hostname             # 从文件读标准输入，等价于 cat /etc/
 
 注意顺序：`2>&1` 必须放在 `>` 之后。写成 `2>&1 > all.txt` 的意思是"先把错误指向当前屏幕，再把标准输出改到文件"，错误就漏到屏幕上了——这是新手最常踩的坑。
 
-管道 `|` 则是把前一个命令的标准输出，直接当成后一个命令的标准输入：
+管道 `|` 则是把前一个命令的标准输出，直接当成后一个命令的标准输入——不是先落盘再读，而是一根"传送带"，左边吐、右边接：
 
 ```bash
 cat /etc/passwd | wc -l
 ```
 
-一条管道的精华在于：每一步只处理一种关注点，最后自然得到结论。本章 6.13 会集中练这个。
+一条管道的精华在于：每一步只处理一种关注点，最后自然得到结论。本章 7.13 会集中练这个。
 
 > **警告**：`>` 会**先清空目标文件**再写入。写错路径的后果是数据直接消失且不可恢复（没有回收站）。两条铁律：一，输出重定向到重要文件前，先 `ls -l` 确认目标；二，日志类、要反复写的场合一律用 `>>`。在生产上执行任何带 `>` 的清理脚本前，先在测试路径上跑一遍。
 
@@ -71,9 +71,9 @@ cat /etc/passwd | wc -l
 
 ---
 
-## 6.3 cat / tac / nl：看清文件全貌
+## 7.3 cat / tac / nl：看清文件全貌
 
-`cat`（concatenate，拼接）的本意是把多个文件拼起来输出，最常用却是"看整个文件"。
+**这节解决什么问题：拿到一个文件，怎么把内容"看全、看干净、带行号地看"？** `cat`（concatenate，拼接）的本意是把多个文件拼起来输出，最常用却是"看整个文件"。
 
 ```bash
 cat /etc/hostname          # 看一个文件
@@ -102,28 +102,43 @@ tac /var/log/dpkg.log | head -5
 
 日志是"越新越重要"，`tac` 配 `head` 就是"最新 N 条"的经典姿势。不过日志文件更大的时候，我们更常用 `tail`。
 
+> **本章的练习样本**：接下来所有演示都用同一份样本文件 `/data/home/logs/access.log`——15 行 Nginx 访问日志，7.13 节给出造数据的命令（一条 here-document 拷进去就行），建议你现在就先去 7.13 把样本建好，再回来从头练。
+
 ---
 
-## 6.4 head / tail：一头一尾与实时跟踪
+## 7.4 head / tail：一头一尾与实时跟踪
+
+**这节解决什么问题：几万行的日志不想全看，怎么只看头、只看尾、只盯着新增的行？**
 
 ```bash
 head /etc/passwd            # 默认前 10 行
 head -n 5 /etc/passwd       # 前 5 行（-n 5 等价写法 head -5 也支持）
 head -c 200 access.log      # 前 200 字节（Byte），适合看二进制或一行超长的日志
 tail -n 20 access.log       # 末尾 20 行
-tail -n +10 access.log      # 从第 10 行开始到末尾（+ 号是"起点的意思）
+tail -n +10 access.log      # 从第 10 行开始到末尾（+ 号是"起点"的意思）
 tail -f access.log          # 跟踪（follow）：文件有新内容就持续打印
 tail -F access.log          # 更强的跟踪：文件被轮转（logrotate）后能自动跟上新文件
 ```
 
-`-f` 与 `-F` 的区别值得单独说：日志轮转（详见第 15 章 logrotate）会在凌晨改名 `access.log` 为 `access.log.1` 再建新文件，普通 `-f` 跟的是旧的文件句柄，从此再也不动；`-F` 会重新打开新文件。排障过夜时必须用 `-F`，或者干脆两个都够——直接 `tail -F`，没有副作用。
+`-f` 与 `-F` 的区别值得单独说：日志轮转（详见第 15 章 logrotate）会在凌晨改名 `access.log` 为 `access.log.1` 再建新文件，普通 `-f` 跟的是旧的文件句柄（进程打开文件时领到的"门票"，文件改名换姓后门票还是指向旧文件），从此再也不动；`-F` 会重新打开新文件。排障过夜时必须用 `-F`，或者干脆不纠结——直接 `tail -F`，没有副作用。
+
+来一份真机实录：一条命令同时看样本日志的开头 3 行和结尾 3 行（`&&` 把命令串起来，中间用 `echo ---` 打一条分隔线，免得两头输出连成一片）：
+
+```bash
+head -3 /data/home/logs/access.log && echo --- && tail -3 /data/home/logs/access.log
+```
 
 ```text
-root@book:~# tail -n 3 /data/home/logs/access.log
-192.168.31.23 - - [13/Nov/2026:10:02:12 +0800] "GET /docs/ HTTP/1.1" 200 20480 "https://book.example.com/docs" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0 Safari/537.36"
-192.168.31.21 - - [13/Nov/2026:10:02:20 +0800] "GET /api/list HTTP/1.1" 500 1326 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0 Safari/537.36"
+192.168.31.20 - - [13/Nov/2026:10:01:12 +0800] "GET /static/app.js HTTP/1.1" 200 51234 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64)"
+10.0.0.7 - - [13/Nov/2026:10:01:13 +0800] "GET /api/health HTTP/1.1" 200 15 "-" "curl/8.13.0"
+192.168.31.20 - - [13/Nov/2026:10:01:15 +0800] "POST /api/login HTTP/1.1" 302 0 "https://book.example.com/login" "Mozilla/5.0 (X11; Linux x86_64)"
+---
+192.168.31.23 - - [13/Nov/2026:10:02:12 +0800] "GET /docs/ HTTP/1.1" 200 20480 "https://book.example.com/docs" "Mozilla/5.0 (X11; Linux x86_64)"
+192.168.31.21 - - [13/Nov/2026:10:02:20 +0800] "GET /api/list HTTP/3.1" 500 1326 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64)"
 198.51.100.9 - - [13/Nov/2026:10:02:25 +0800] "GET /phpmyadmin/ HTTP/1.1" 404 209 "-" "Go-http-client/1.1"
 ```
+
+怎么读这份日志？每行都是一个请求，从左到右：来源 IP、时间、请求方法与路径、协议、状态码、响应字节数、来源页面（Referer）、浏览器标识（User-Agent）。`---` 之前的 3 行是日志最早的记录（10:01:12 起），之后是最新的 3 条（10:02:12 起）——15 行日志，一条命令看清首尾。结尾 3 行里已经藏着故事：一条 500 错误（`GET /api/list`，状态码 500）、一条对 `/phpmyadmin/` 的 404 探测（Go-http-client 是脚本工具的特征，八成是扫描器）——7.9 节我们就用 grep 把 500 正式揪出来。
 
 **`tail -f` 与 `instabox exec` 的矛盾怎么破**
 
@@ -138,18 +153,18 @@ instabox exec book -- sh -c 'nohup /data/home/scripts/longjob.sh > /data/home/lo
 instabox exec book -- tail -n 50 /data/home/logs/longjob.log
 ```
 
-`nohup` 让任务忽略挂断信号，`&` 丢到后台，`>` 把输出接到文件——这三件套我们会在第 9 章《进程管理与系统监控》正式讲。Windows  readers 还要注意：终端里回车有时不产生换行，`tail -f` 打印到一半看起来像卡住，其实只是刷新时机问题，Ctrl-C 退出即可。
+`nohup` 让任务忽略挂断信号，`&` 丢到后台，`>` 把输出接到文件——这三件套我们会在第 9 章《进程管理与系统监控》正式讲。Windows 读者还要注意：终端里回车有时不产生换行，`tail -f` 打印到一半看起来像卡住，其实只是刷新时机问题，Ctrl-C 退出即可。
 
 > **SRE 贴士**：云电脑空闲 30 分钟自动暂停，所以后台任务日志一定要写到 `/data/home`（持久盘）。写在 `/tmp` 或系统盘，机器一暂停 resumed 后你可能就找不到它了。写盘位置的选择，和命令本身一样重要。
 
 ---
 
-## 6.5 sort 与 uniq：排序、去重与计数
+## 7.5 sort 与 uniq：排序、去重与计数
 
-`sort` 把行排序，`uniq` 处理**相邻**的重复行——所以 99% 的场景都是 `sort | uniq` 连用。
+**这节解决什么问题：几千行"谁都有"的日志，怎么变成"哪个 IP 出现最多"这种能下结论的统计？** `sort` 把行排序，`uniq` 处理**相邻**的重复行——所以 99% 的场景都是 `sort | uniq` 连用。
 
 ```bash
-sort file                # 按字典序（实际上是按 locale 的语言排序规则）升序
+sort file                # 按字典序（实际上是按 locale 的语言排序规则，locale＝系统设置的"语言/地区习惯"）升序
 sort -r file             # 逆序（reverse）
 sort -n file             # 按数值（numeric）比较，而不是字符串比较
 sort -k 2 file           # 以第 2 列为排序关键字
@@ -160,8 +175,11 @@ sort -f file             # 忽略大小写（fold case）
 
 为什么一定要 `-n`？因为字符串比较下 `"10" < "9"`（`1` 比 `9` 小）。凡是数字统计，不加 `-n` 全是错的结果。
 
+```bash
+sort -t: -k3 -n /etc/passwd | head -6
+```
+
 ```text
-root@book:~# sort -t: -k3 -n /etc/passwd | head -6
 root:x:0:0:root:/root:/bin/bash
 daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
 bin:x:2:2:bin:/bin:/usr/sbin/nologin
@@ -170,7 +188,7 @@ sync:x:4:65534:sync:/bin:/bin/sync
 games:x:5:60:games:/usr/games:/usr/sbin/nologin
 ```
 
-`-t:` 指定定界符，`-k3` 取第 3 个字段（UID），`-n` 按数值排。这是看懂一台机器上"用户们"的最快方式。
+`-t:` 指定定界符（定界符＝切分列的那个分隔字符），`-k3` 取第 3 个字段（UID），`-n` 按数值排。这是看懂一台机器上"用户们"的最快方式。
 
 `uniq` 的参数少得可怜但个个常用：
 
@@ -181,37 +199,47 @@ uniq -d file         # 只打印有重复的行
 uniq -u file         # 只打印唯一（unique，无重复）的行
 ```
 
+拿样本日志统计一波状态码分布（`awk` 现在只需知道 `{print $9}` 是"取出每行第 9 个字段"，状态码正好在第 9 列，7.11 节正式讲）：
+
+```bash
+awk '{print $9}' /data/home/logs/access.log | sort | uniq -c
+```
+
 ```text
-root@book:~# awk '{print $9}' /data/home/logs/access.log | sort | uniq -c
       7 200
-      4 404
-      2 500
       1 302
       1 304
+      4 404
+      2 500
 ```
 
 数一数：7+4+2+1+1=15，正好是我们样本日志的行数，说明一个都没漏。**做统计后顺手核对总数**，这是防止管道中途丢行的好习惯。
+
+注意这个输出的顺序：是**按状态码从小到大**排的（第一道 `sort` 的功劳），不是按次数从大到小——`uniq -c` 只负责数数，不负责排名。想让次数从大到小排，末尾再加一道 `sort -rn`，7.13 实战一就是这么干的。
 
 > **警告**：`uniq` 只看相邻行。没排序直接 `uniq -c`，得到的是"每段连续重复"的计数，看起来有数，其实是错的。看到 `uniq` 前面没有 `sort`，先提高警惕。
 
 ---
 
-## 6.6 cut / paste / pr：按列切分与拼接
+## 7.6 cut / paste / pr：按列切分与拼接
 
-`cut` 是文本里的"取列器"，对 CSV、`/etc/passwd`、表格化输出极其顺手。
+**这节解决什么问题：一行里"我只要第 1 列/第 3 列"，怎么精准地切出来？** `cut` 是文本里的"取列器"，对 CSV、`/etc/passwd`、表格化输出极其顺手。
 
 ```bash
 cut -d: -f1,3 /etc/passwd      # 以冒号为定界符，取第 1 和第 3 列
 cut -d: -f3- /etc/passwd       # 取第 3 列到末尾（范围）
-cut -d: -f1-3 --complement del ... # 反选（--complement 取"之外"的列）
+cut -d: -f1,3 --complement /etc/passwd   # 反选（--complement 取"之外"的列：除 1、3 列其余全要）
 cut -c1-8 file                 # 不加 -d 时按字符（character）位置截取
-cut -b1-8 file                 # 按字节（byte）截取，处理二进制时小心用
+cut -b1-8 file                 # 按字节（byte）截取，处理多字节中文时小心用
 ```
 
 `-f` 支持用逗号组合任意列，缺省定界符是 Tab。
 
+```bash
+cut -d: -f1,3 /etc/passwd | head -6
+```
+
 ```text
-root@book:~# cut -d: -f1,3 /etc/passwd | head -6
 root:0
 daemon:1
 bin:2
@@ -220,15 +248,31 @@ sync:4
 games:5
 ```
 
+用样本日志练一发真机实录：取每行第 1 列（空格分隔，所以要用 `-d' '` 显式指定空格做定界符），去重排序后取前 5 个：
+
+```bash
+cut -d' ' -f1 /data/home/logs/access.log | sort -u | head -5
+```
+
+```text
+10.0.0.7
+192.168.31.20
+192.168.31.21
+192.168.31.22
+192.168.31.23
+```
+
+读懂它：样本日志里有 **7 个不同的 IP**（7.9 节会数给你看），这里 `head -5` 只展示了字典序靠前的 5 个，`198.51.100.9` 和 `203.0.113.44` 被截在了第 6、7 位。`cut` 取列、`sort -u` 去重、`head` 收尾——一条三段小管道就出来了。
+
 `paste` 把多个文件按行左右拼接（默认用 Tab 隔开，`-d` 可换成别的定界符），`pr` 则为打印做分页排版，加页码页眉。这两个日常用得少，知道存在即可：`paste -d, a.txt b.txt` 把两列合成 CSV，需要打印或生成纸质工单时 `pr -2 file`。
 
 > **SRE 贴士**：`cut -d` 的坑在于它不懂引号。CSV 里有 `a,"b,c",d` 这种带引号的字段，`cut -d,` 会切错列。真要解析复杂 CSV 或 JSON，交给 Python（云电脑模板自带 Python + uv）写十几行脚本，比用 shell 硬拗更可靠。shell 的价值在"快"，不在"全能"。
 
 ---
 
-## 6.7 wc 与 tr：计数与字符整形
+## 7.7 wc 与 tr：计数与字符整形
 
-`wc`（word count）统计行、词、字节：
+**这节解决什么问题："这文件多少行、多少字节？"一句话回答，顺带把文本里的字符洗个澡。** `wc`（word count）统计行、词、字节：
 
 ```bash
 wc /etc/passwd        # 一次输出 行数 词数 字节数 文件名
@@ -240,10 +284,21 @@ wc -m /etc/passwd     # 按字符数（characters），与 -c 的差别在中文
 
 中文文件里 `wc -c` 与 `wc -m` 结果会不一样，因为 UTF-8 下一个汉字占 3 字节。这是入门时最爱搞混的一对。
 
-```text
-root@book:~# wc -l /data/home/logs/access.log
-15 /data/home/logs/access.log
+真机实录：数样本日志的行数，再用 7.3 学过的 `cat -n` 抽前三行出来看看（行号后面是一个 Tab，所以输出里行号和日志之间有一段空隙）：
+
+```bash
+wc -l /data/home/logs/access.log && echo --- && cat -n /data/home/logs/access.log | head -3
 ```
+
+```text
+15 /data/home/logs/access.log
+---
+     1	192.168.31.20 - - [13/Nov/2026:10:01:12 +0800] "GET /static/app.js HTTP/1.1" 200 51234 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64)"
+     2	10.0.0.7 - - [13/Nov/2026:10:01:13 +0800] "GET /api/health HTTP/1.1" 200 15 "-" "curl/8.13.0"
+     3	192.168.31.20 - - [13/Nov/2026:10:01:15 +0800] "POST /api/login HTTP/1.1" 302 0 "https://book.example.com/login" "Mozilla/5.0 (X11; Linux x86_64)"
+```
+
+`15 /data/home/logs/access.log`＝15 行，和 7.5 的状态码总数对上了。顺带留意：日志里中文一个没有，`wc -c` 和 `wc -m` 在这份文件上结果相同——但别把这份侥幸带进生产。
 
 `tr`（translate）做字符级的替换、删除、压缩：
 
@@ -264,9 +319,9 @@ tr -dc '0-9\n' < mixed.txt          # 只保留数字和换行，其余全删
 
 ---
 
-## 6.8 正则表达式速成
+## 7.8 正则表达式速成
 
-前面所有命令都还是"找固定的词"。想找"所有 5 开头的状态码"，就得靠正则（正则表达式，Regular Expression）。
+**这节解决什么问题：前面找的都是"固定的词"，想找"所有 5 开头的状态码""所有形如 IP 的串"怎么办？** 靠正则（正则表达式，Regular Expression，一套描述"字符串长什么样"的迷你语言）。
 
 先把两类口音的差别钉死，这是最常见的困惑来源：
 
@@ -276,7 +331,7 @@ tr -dc '0-9\n' < mixed.txt          # 只保留数字和换行，其余全删
 | `+` `?` `|` `{}` `()` 的含义 | **普通字符**，要写成 `\+` `\?` `\|` `\{` `\}` `\(` `\)` 才是特殊含义 | **本身就是特殊含义**，直接写 |
 | 反向 | `\+` 才表示"一次或多次" | `+` 就表示"一次或多次" |
 
-一句话记忆：**BRE 用反斜杠"开光"，ERE 用反斜杠"去光"。** 所以 `grep -E '(a|b)+'` 能跑，`grep '(a|b)\+'` 才能跑。什么时候必须 `-E`？当你要用 `|` 表示"或者"、用 `+`/`?` 表示重复、用 `|` 组合多个分支、用 `{}` 指定次数，且不想写一串反斜杠时。图省事也可以全程 `grep -E`，本书推荐：**日常首选 ERE，只有要写进最小化环境的脚本（比如 busybox 环境）才用 BRE。**
+一句话记忆：**BRE 用反斜杠"开光"，ERE 用反斜杠"去光"。** 所以 `grep -E '(a|b)+'` 直接能跑；同样的语义用 BRE 写，得给 `+` 加反斜杠，比如 `grep 'a\+b'`（匹配 ab、aab、aaab）。而且要记住 BRE 里 `|` 和 `()` 只是普通字符——BRE 里"或者"要写 `\|`、分组要写 `\(\)`。什么时候必须 `-E`？当你要用 `|` 表示"或者"、用 `+`/`?` 表示重复、用 `()` 分组、用 `{}` 指定次数，且不想写一串反斜杠时。图省事也可以全程 `grep -E`，本书推荐：**日常首选 ERE，只有要写进最小化环境的脚本（比如 busybox 环境）才用 BRE。**
 
 正则基础零件：
 
@@ -293,8 +348,8 @@ $          行尾锚点
 +          前一个元素重复 1 次或多次（ERE）
 ?          前一个元素重复 0 次或 1 次（ERE）
 {n,m}      重复 n 到 m 次（ERE 直接写；BRE 写 \{n,m\}）
-\|         或（BRE）；ERE 直接写 |
-\( \)      分组与捕获（BRE）；ERE 直接写 ( )
+|          或（ERE）；BRE 写 \|
+( )        分组与捕获（ERE）；BRE 写 \( \)
 \          转义，把特殊字符变普通，或把普通字符变特殊
 ```
 
@@ -306,13 +361,13 @@ grep -E 'a(bc)+'   # 匹配 abc、abcbc
 grep -E '^[0-9]{3}$'  # 整行恰好是三位数字
 ```
 
-一个高频陷阱：`.` 匹配任意字符，所以 `grep 'a.c'` 也能匹配到 `abc.txt` 里的 `a.c` 部分之外的字符串。想表示真正的点号，必须写 `\.`。
+一个高频陷阱：`.` 匹配**任意**单个字符，所以 `grep 'a.c'` 除了 abc，也能匹配 `axc`、`a c`，甚至 `a.c` 里的点号本身也是被"任意字符"匹配掉的。想表示真正的点号（比如匹配文件名 `a.c`），必须转义写 `a\.c`。
 
 ---
 
-## 6.9 grep 全家桶
+## 7.9 grep 全家桶
 
-`grep`（global regular expression print）的职责：按模式筛行。
+**这节解决什么问题：从几万行里"按条件捞行"——这一个命令，SRE 一天要敲几十遍。** `grep`（global regular expression print）的职责：按模式筛行。
 
 ```bash
 grep PATTERN FILE
@@ -329,20 +384,36 @@ grep -w PATTERN FILE        # 全词匹配（word），避免 cat 匹配到 cata
 grep --color=auto PATTERN   # 高亮匹配部分（Debian 已为 root 默认开启）
 ```
 
-拿访问日志做例子（样本文件见 6.13，共 15 行）：
+拿访问日志做例子。目标：找出所有服务端 500 错误（样本文件见 7.13，共 15 行）。注意模式写的是 `' 500 '`——两边带空格是关键：直接搜 `500` 会误伤 `1500`、`5000`，或者响应字节数里恰好是 500 的行；带空格的 ` 500 ` 只匹配"独立成词"的状态码：
+
+```bash
+grep -n ' 500 ' /data/home/logs/access.log
+```
 
 ```text
-root@book:~# grep -n ' 500 ' /data/home/logs/access.log
-8:192.168.31.21 - - [13/Nov/2026:10:01:40 +0800] "GET /api/list HTTP/1.1" 500 1326 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0 Safari/537.36"
-14:192.168.31.21 - - [13/Nov/2026:10:02:20 +0800] "GET /api/list HTTP/1.1" 500 1326 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0 Safari/537.36"
+8:192.168.31.21 - - [13/Nov/2026:10:01:40 +0800] "GET /api/list HTTP/1.1" 500 1326 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64)"
+14:192.168.31.21 - - [13/Nov/2026:10:02:20 +0800] "GET /api/list HTTP/3.1" 500 1326 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64)"
+```
 
-root@book:~# grep -E '(500|502|503|504)' /data/home/logs/access.log | wc -l
+![grep -n 按行号定位 500 错误](/vol1-linux/assets/ch07/01-ch07-grep-500.png)
+
+*图 7-1　`grep -n` 的真实输出：行号 `8:` 和 `14:` 打头，两笔 500 错误一网打尽*
+
+怎么读：行号 `8:` 和 `14:` 打头（`-n` 的功劳），两笔错误都来自 `192.168.31.21`、都打在 `GET /api/list` 上——同一个接口在 40 秒内挂了两次，这就是要去查的线索。想看上下文（错误前后发生了什么），把第 7～15 行整段捞出来看：`sed -n '7,15p'`（下一节就讲 sed）。
+
+再练两条组合：
+
+```bash
+grep -E '(500|502|503|504)' /data/home/logs/access.log | wc -l
+grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' /data/home/logs/access.log | sort -u | wc -l
+```
+
+```text
 2
-root@book:~# grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' /data/home/logs/access.log | sort -u | wc -l
 7
 ```
 
-第二条用 `-E` 和 `|` 一次圈出所有服务端错误码；第三条 `-o` 只留 IP 段，`sort -u` 数出有 7 个不同 IP。
+第一条用 `-E` 和 `|` 一次圈出所有服务端错误码（500/502/503/504），数出来 2 条，与上面 `-n` 的结果对上了；第二条 `-o` 只留 IP 段，`sort -u` 去重后数出有 7 个不同 IP——7.6 节 cut 那条管道"被截掉的两个 IP"，在这里补齐了。
 
 **grep 的退出码，脚本里的关键**
 
@@ -370,9 +441,9 @@ fi
 
 ---
 
-## 6.10 sed：流编辑器
+## 7.10 sed：流编辑器
 
-`sed`（stream editor）一行行读入、按指令处理、一行行送出，默认不改原文件。
+**这节解决什么问题：找到行只是第一步，"批量改行"才是硬需求——几千个配置文件里的同一个参数要换值，总不能手点。** `sed`（stream editor，流编辑器）一行行读入、按指令处理、一行行送出，默认不改原文件。
 
 ```bash
 sed [选项] '指令' 文件
@@ -383,6 +454,21 @@ sed 's#a/b#c#d#' file      # s 命令的定界符可以用 #，路径里斜杠�
 sed -i 's/old/new/g' file  # 原地修改（in-place）
 sed -i.bak 's/old/new/g' file  # 原地修改并留扩展名为 bak 的备份
 ```
+
+先在样本日志上做两条真机实录：只打印第 2 行；把每行的 GET 换成 POST（默认每行只换**第一处**）：
+
+```bash
+sed -n '2p' /data/home/logs/access.log && echo --- && sed 's/GET/POST/' /data/home/logs/access.log | head -2
+```
+
+```text
+10.0.0.7 - - [13/Nov/2026:10:01:13 +0800] "GET /api/health HTTP/1.1" 200 15 "-" "curl/8.13.0"
+---
+192.168.31.20 - - [13/Nov/2026:10:01:12 +0800] "POST /static/app.js HTTP/1.1" 200 51234 "https://book.example.com/" "Mozilla/5.0 (X11; Linux x86_64)"
+10.0.0.7 - - [13/Nov/2026:10:01:13 +0800] "POST /api/health HTTP/1.1" 200 15 "-" "curl/8.13.0"
+```
+
+`---` 之前是 `sed -n '2p'` 的输出：样本的第 2 行（`-n` 抑制了"默认全部打印"，`p` 指定只打印被点名的行）。之后是替换实验：`s/GET/POST/` 没带 `g`，每行只换第一个 GET——这几行日志里 GET 本来就只出现一次，所以每行都换了；原文件一个字没动，结果只是打印在屏幕上。**这就是 sed 的默认安全姿势：先"预演"，满意了再加 `-i`。**
 
 **行地址**决定指令作用在哪几行：
 
@@ -415,15 +501,23 @@ sed '2c 新行内容' file  # 把第 2 行整行改成新内容（change）
 
 一次真实操作示范：
 
+```bash
+sed -n '1,5p' /etc/passwd
+```
+
 ```text
-root@book:~# sed -n '1,5p' /etc/passwd
 root:x:0:0:root:/root:/bin/bash
 daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
 bin:x:2:2:bin:/bin:/usr/sbin/nologin
 sys:x:3:3:sys:/dev:/usr/sbin/nologin
 sync:x:4:65534:sync:/bin:/bin/sync
+```
 
-root@book:~# sed 's#/usr/sbin/nologin#DISABLED#' /etc/passwd | sed -n '2,4p'
+```bash
+sed 's#/usr/sbin/nologin#DISABLED#' /etc/passwd | sed -n '2,4p'
+```
+
+```text
 daemon:x:1:1:daemon:/usr/sbin:/DISABLED
 bin:x:2:2:bin:/bin:/DISABLED
 sys:x:3:3:sys:/dev:/DISABLED
@@ -445,9 +539,9 @@ sed -E 's#^([^:]+):x:([0-9]+):.*#用户 \1 的 UID 是 \2#' /etc/passwd
 
 ---
 
-## 6.11 awk：字段化处理利器
+## 7.11 awk：字段化处理利器
 
-`sed` 按行处理，`awk` 按**字段**处理，而且自带编程能力（变量、条件、循环、函数）。
+**这节解决什么问题：sed 按行处理，可日志是"一行好几列"——按**列**统计、求和、带条件筛选，得换一把更聪明的刀。** `awk` 按**字段**处理，而且自带编程能力（变量、条件、循环、函数）。
 
 核心概念只有几个：
 
@@ -457,6 +551,8 @@ sed -E 's#^([^:]+):x:([0-9]+):.*#用户 \1 的 UID 是 \2#' /etc/passwd
 - **FS**：输入字段分隔符，默认是"连续空白"。**OFS**：输出字段分隔符，默认空格。
 - **BEGIN / END**：读入前 / 读入后各执行一次的块，适合放初始化和汇总。
 
+对照样本日志记一下列号：`$1` 客户端 IP、`$4` 时间、`$7` 请求路径、`$9` 状态码、`$10` 响应字节数。
+
 ```bash
 awk '{print $1}' access.log                    # 每行打印第 1 字段
 awk -F: '{print $1, $3}' /etc/passwd           # -F 指定分隔符；$3 是 UID
@@ -465,19 +561,38 @@ awk '{n++} END {print n}' access.log           # 统计行数（同 wc -l）
 awk 'BEGIN {print "报表开始"} {sum+=$10} END {printf "总流量 %d 字节\n", sum}' access.log
 ```
 
+先看"带格式地切两列"：`-F:` 按冒号切 `/etc/passwd`，`printf` 的 `%-10s` 表示左对齐占 10 格：
+
+```bash
+awk -F: '{printf "%-10s %s\n", $1, $7}' /etc/passwd | head -5
+```
+
 ```text
-root@book:~# awk -F: '{printf "%-10s %s\n", $1, $7}' /etc/passwd | head -5
 root       /bin/bash
 daemon     /usr/sbin/nologin
 bin        /usr/sbin/nologin
 sys        /usr/sbin/nologin
 sync       /bin/sync
+```
 
-root@book:~# awk '$9 == 500 {print $7}' /data/home/logs/access.log
+再用样本日志做两笔真机实录。第一笔：状态码 500 的行，打印第 7 字段（请求路径）——就是 7.9 节 grep 找到的那两笔错误：
+
+```bash
+awk '$9 == 500 {print $7}' /data/home/logs/access.log
+```
+
+```text
 /api/list
 /api/list
+```
 
-root@book:~# awk '{sum+=$10} END {printf "total=%d avg=%.2f KiB\n", sum, sum/NR/1024}' /data/home/logs/access.log
+第二笔：把每行第 10 字段（响应字节数）累加，算总和与平均：
+
+```bash
+awk '{sum+=$10} END {printf "total=%d avg=%.2f KiB\n", sum, sum/NR/1024}' /data/home/logs/access.log
+```
+
+```text
 total=135025 avg=8.79 KiB
 ```
 
@@ -485,7 +600,7 @@ total=135025 avg=8.79 KiB
 
 **实战：统计访问日志里 IP 出现频次 Top 10**
 
-这是运维面试与实战都高频的一道题。我们把 6.5 到 6.9 的零件拼起来：
+这是运维面试与实战都高频的一道题。我们把 7.5 到 7.9 的零件拼起来：
 
 ```bash
 awk '{print $1}' /data/home/logs/access.log | sort | uniq -c | sort -rn | head -10
@@ -501,16 +616,23 @@ awk '{print $1}' /data/home/logs/access.log | sort | uniq -c | sort -rn | head -
 | `sort -rn` | 按次数数值逆序排，频次高的在前 |
 | `head -10` | 只取前 10 名 |
 
+真机跑出来的结果：
+
 ```text
-root@book:~# awk '{print $1}' /data/home/logs/access.log | sort | uniq -c | sort -rn | head -10
       4 192.168.31.20
       3 192.168.31.21
-      2 10.0.0.7
-      2 198.51.100.9
       2 203.0.113.44
-      1 192.168.31.22
+      2 198.51.100.9
+      2 10.0.0.7
       1 192.168.31.23
+      1 192.168.31.22
 ```
+
+![四级管道统计 IP 频次 Top 10](/vol1-linux/assets/ch07/02-ch07-top-ip.png)
+
+*图 7-2　管道的真实产出：计数列按大到小排好，`192.168.31.20` 以 4 次居首*
+
+样本只有 15 行、7 个 IP，所以"Top 10"实际只有 7 行。读这份榜单：`192.168.31.20` 以 4 次居首；三个 IP 并列 2 次，两个 IP 并列 1 次。**并列时谁在前？** 看 `203.0.113.44` 排在 `10.0.0.7` 前面、`192.168.31.23` 排在 `.22` 前面——这不是随机：`sort -rn` 对次数相同的行，会按**整行字符串**做最后一次比较，`-r` 把这次比较也反过来，于是并列者按字符串从大到小排（"2 203…" > "2 198…" > "2 10…"）。业务上真的在意并列顺序时，给 sort 加 `-s`（stable，稳定排序，并列者保持输入顺序）。
 
 管道的妙处在这：五段各自都能单独测试。怀疑 `awk` 取错列？单独跑第一段。怀疑 `sort -rn` 没生效？单独跑第三段的输出看一眼。**排错时把管道一节一节拆开跑**，比盯着整条命令猜要快得多。
 
@@ -520,9 +642,9 @@ root@book:~# awk '{print $1}' /data/home/logs/access.log | sort | uniq -c | sort
 
 ---
 
-## 6.12 diff -u 与 patch：精确描述"改了什么"
+## 7.12 diff -u 与 patch：精确描述"改了什么"
 
-`diff` 逐行比较两个文件，`-u` 输出统一格式（unified format），带上下文，人和工具都好读：
+**这节解决什么问题："配置改了哪几行"怎么既让人看懂、又能让机器原样重放？** `diff` 逐行比较两个文件，`-u` 输出统一格式（unified format），带上下文，人和工具都好读：
 
 ```bash
 diff file1 file2        # 普通格式
@@ -531,8 +653,11 @@ diff -ru dir1 dir2      # 递归比较两个目录树
 diff -q dir1 dir2       # 只报告"哪些文件不同"，不看内容
 ```
 
+```bash
+diff -u a.conf b.conf
+```
+
 ```text
-root@book:~# diff -u a.conf b.conf
 --- a.conf	2026-11-13 10:30:11.000000000 +0800
 +++ b.conf	2026-11-13 10:31:02.000000000 +0800
 @@ -1,4 +1,4 @@
@@ -557,9 +682,9 @@ Git 的打补丁工作流（`git diff > x.patch` → `git apply` / `am`）、内
 
 ---
 
-## 6.13 管道组合实战
+## 7.13 管道组合实战
 
-先造一份练习数据（约 15 行，够看出规律又不刷屏）：
+**这节解决什么问题：把前六节的零件真正拼成一台"能下结论的机器"。** 先造一份练习数据（约 15 行，够看出规律又不刷屏）——现在就在你的云电脑上敲，`<<'EOF'` 是 here-document：`cat` 从紧随的一串文本读入，直到单独一行的 `EOF` 为止；`'EOF'` 加引号表示内容照抄、不做变量展开。写多行配置的顺手办法，脚本里的完整用法详见第 14 章：
 
 ```bash
 mkdir -p /data/home/logs /data/home/demo
@@ -582,7 +707,7 @@ cat > /data/home/logs/access.log <<'EOF'
 EOF
 ```
 
-这里用到了 here-document（`<<'EOF'`）：`cat` 从紧随的一串文本读入，直到单独一行的 `EOF` 为止；`'EOF'` 加引号表示内容照抄、不做变量展开。写多行配置的顺手办法，脚本里的完整用法详见第 14 章。
+造完先自检：`wc -l /data/home/logs/access.log` 应该报 15 行（7.7 节的真机输出就是它），对不上就是复制漏了行。
 
 **实战一：状态码分布 + 是否有服务端错误**
 
@@ -591,34 +716,32 @@ awk '{print $9}' /data/home/logs/access.log | sort | uniq -c | sort -rn
 ```
 
 ```text
-root@book:~# awk '{print $9}' /data/home/logs/access.log | sort | uniq -c | sort -rn
       7 200
       4 404
       2 500
-      1 302
       1 304
+      1 302
 ```
 
-7 个 200、4 个 404，还有 2 个 500——服务端确实有错，接下来就去查 500 打在了哪个接口（`awk '$9==500 {print $7}'`）。
+7 个 200、4 个 404，还有 2 个 500——服务端确实有错，接下来就去查 500 打在了哪个接口（`awk '$9==500 {print $7}'`，7.11 节的结果是 `/api/list`）。另外注意并列的 `1 304` 排在 `1 302` **前面**：`sort -rn` 对次数相同的行按整行字符串逆序比较，`"304" > "302"`——和图 7-2 里 `192.168.31.23` 排在 `.22` 前面是同一个规则，别当成 bug 去提工单。
 
-**实战二：流量前十里，谁在勤快地扫你**
+**实战二：流量前十，谁在勤快地扫你**
 
 ```bash
 grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' /data/home/logs/access.log | sort | uniq -c | sort -rn | head
 ```
 
 ```text
-root@book:~# grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' /data/home/logs/access.log | sort | uniq -c | sort -rn | head
       4 192.168.31.20
       3 192.168.31.21
-      2 10.0.0.7
-      2 198.51.100.9
       2 203.0.113.44
-      1 192.168.31.22
+      2 198.51.100.9
+      2 10.0.0.7
       1 192.168.31.23
+      1 192.168.31.22
 ```
 
-配合上一节"404 集中在 `/wp-login.php`、`/phpmyadmin/`、`/.env`"一起看，就能下结论：`203.0.113.44` 和 `198.51.100.9` 是扫描器，`192.168.31.20` 是正常用户。**先统计、再定性**，别凭一行日志下判断。
+配合样本里"404 集中打在 `/admin`、`/.env`、`/wp-login.php`、`/phpmyadmin/`"一起看，就能下结论：`203.0.113.44` 和 `198.51.100.9` 是扫描器（User-Agent 也露馅了：python-requests、Go-http-client 都是脚本工具），`192.168.31.20` 是正常用户。**先统计、再定性**，别凭一行日志下判断。
 
 **实战三：一行命令找出最占空间的日志**
 
@@ -627,7 +750,6 @@ du -sh /var/log/* 2>/dev/null | sort -rh | head -5
 ```
 
 ```text
-root@book:~# du -sh /var/log/* 2>/dev/null | sort -rh | head -5
 4.0K	/var/log/alternatives.log
 0	/var/log/btmp
 ...
@@ -683,4 +805,3 @@ sed -i.bak 's/old/new/g' file                                        # 带备份
 > 4. `awk '{s+=$10} END {printf "%d %.2f\n", s, s/NR}' access.log`。`wc -c access.log` 数的是整个文件的全部字节（含时间戳、引号、UA 文本），当然远大于纯响应体大小的合计，两者口径不同，没有可比性。
 > 5. `diff -u a.conf b.conf > change.patch`，`patch a.conf < change.patch`（输出 `patching file a.conf`），`patch -R a.conf < change.patch`；撤销后 `diff a.conf b.conf` 应当重新显示差异。
 > 6. 关键是两步：`(echo "# $(date) 的统计"; awk '{print $7}' access.log | sort | uniq -c | sort -rn | head -5) >> /data/home/logs/top5.txt`；然后 `sed -i.bak 's/[[:space:]]\+/\t/' /data/home/logs/top5.txt`（`[[:space:]]` 是 POSIX 字符类，`\+` 是 BRE 的"一次或多次"）；`cat -A` 看到 `^I` 即 Tab 生效，`.bak` 是原始备份。
-

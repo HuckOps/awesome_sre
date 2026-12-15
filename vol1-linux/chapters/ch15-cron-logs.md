@@ -13,7 +13,9 @@ title: "第 15 章 定时任务与系统日志"
 
 <br />
 
-## 14.1 cron 是什么：让时间当触发器
+## 15.1 cron 是什么：让时间当触发器
+
+这一节解决两个问题：cron 和第 13 章的 systemd 服务到底怎么分工；以及在你这台 book 云电脑上，怎么把 cron 从无到有装起来、跑起来。
 
 先建立分工概念，这两种自动化在日常生活中天天在跑，但机制完全不同：
 
@@ -22,24 +24,46 @@ title: "第 15 章 定时任务与系统日志"
 
 一个形象的比喻：systemd 像物业（负责小区长期运转、谁家的水电出问题都归它维护），cron 像闹钟（只负责在指定的时间叫你，叫醒之后你怎么起床它不管）。实际场景里两者经常搭档：cron 每天凌晨触发一次备份脚本（脚本是第 14 章的 `backup-home.sh`），而备份脚本要依赖的数据库服务由 systemd 保证常驻。
 
-Debian 13 的默认安装里 cron 守护进程（daemon）通常已经就位，先验证：
+Debian 的标准安装一般自带 cron，但这台 book 云电脑是精简安装的 Debian 13——先验证，别想当然。敲一条只读命令看看现状：
 
 ```bash
-command -v crontab && systemctl status cron | head -5
+command -v crontab; echo "退出码 $?"
 ```
 
 ```text
-/usr/bin/crontab
-● cron.service - Regular background program processing daemon
-     Loaded: loaded (/usr/lib/systemd/system/cron.service; enabled)
-     Active: active (running) …
+退出码 1
 ```
 
-（没有 crontab 就 `apt install cron`，安装方法详见第 10 章《软件包管理：apt 与 dpkg》；服务状态看不懂就回第 13 章复习 `systemctl status` 的三行信息。）cron 的工作方式：`cron` 守护进程常驻内存，每分钟醒一次，翻一遍所有 crontab，「现在该执行的」就启动对应的用户 shell 跑命令，跑完把结果（如果有输出）尝试寄一封邮件给任务主人。
+没有任何路径输出、退出码 1（`command -v` 的用法第 14 章讲过：找到命令打印路径并返回 0，找不到一声不吭返回 1）——**这台机器上没有 crontab，也就是说 cron 压根没装**。别慌，这正是第 10 章《软件包管理：apt 与 dpkg》的 apt 大显身手的时候，缺什么补什么，一条命令的事：
+
+```bash
+apt install cron
+```
+
+（熟悉的 apt 流程刷过一屏，关键一行是 `Setting up cron (3.0pl1-197)`——版本号顺手记下来，以后排查「这台机器装的是哪个版本」全靠它。）装完不用你手动启动：Debian 的包脚本会顺手把服务注册成开机自启、并立刻拉起来。用第 13 章学的 `systemctl status` 验收：
+
+```bash
+systemctl status cron --no-pager | head -8
+```
+
+```text
+● cron.service - Regular background program processing daemon
+     Loaded: loaded (/usr/lib/systemd/system/cron.service; enabled; preset: enabled)
+     Active: active (running) since Tue 2026-12-15 01:34:44 UTC; 26s ago
+ Invocation: 119430923e354795aa41b35e570d9648
+       Docs: man:cron(8)
+   Main PID: 2573270 (cron)
+      Tasks: 1 (limit: 9551)
+     Memory: 348K (peak: 1.7M)
+```
+
+逐行读（第 13 章 `systemctl status` 的读法在这里原样适用）：Loaded 行的 `enabled` 告诉你开机自启已就位；Active 行的 `active (running)` 说明进程活着——`since` 后面的时刻只比现在早 26 秒，正是「刚装完就被拉起」的现场；Main PID 2573270 就是 cron 守护进程的进程号（第 9 章的进程概念）。cron 的工作方式：这个守护进程常驻内存，**每分钟醒一次**，翻一遍所有 crontab（任务表），「现在该执行的」就启动对应的用户 shell 跑命令，跑完把结果（如果有输出）尝试寄一封邮件给任务主人——「没人收的邮件」是 15.6 的第三个坑，这里先埋个伏笔。现在 cron 已经在跑，但任务表还是空的：先学格式（15.2），再把第一条任务写进去（15.3）。
 
 <br />
 
-## 14.2 crontab 五段式：逐字段拆开看
+## 15.2 crontab 五段式：逐字段拆开看
+
+这一节解决「定时任务怎么读、怎么写」：把一行任务拆成五段时间 + 一条命令，逐字段认全。
 
 crontab（cron table，cron 的任务表）里一行就是一个任务，格式是**五段时间 + 命令**：
 
@@ -61,7 +85,7 @@ crontab（cron table，cron 的任务表）里一行就是一个任务，格式�
 
 **周字段的 0 和 7 相等**这是规定，没有为什么，记住别踩。其余字段 0 都是合法值，只有周是例外从 0（周日）开始。
 
-### 14.2.1 五种写法：*、*/n、a-b、a,b 和单值
+### 15.2.1 五种写法：*、*/n、a-b、a,b 和单值
 
 时间字段的五种原子写法：
 
@@ -94,26 +118,56 @@ crontab（cron table，cron 的任务表）里一行就是一个任务，格式�
 
 注意最后一条的 `find ... -delete`：**第 5 章《文件与目录操作》说过 `-delete` 之前先 `-print` 预演**——写进 cron 的删除命令尤其如此，cron 不会跟你确认，跑偏一个月，证据都凉了。
 
-五段之外别忘了**第六段的灵魂：命令本身**。命令要么绝对路径（`/data/home/scripts/...`），要么接受 14.6 的 PATH 坑——没有当前目录概念，别写 `./script.sh`。
+五段之外别忘了**第六段的灵魂：命令本身**。命令要么绝对路径（`/data/home/scripts/...`），要么接受 15.6 的 PATH 坑——没有当前目录概念，别写 `./script.sh`。
+
+拿一条马上要写进你机器的真实任务练练眼力（15.3 动手写它）：`0 3 * * * tar -czf /tmp/nightly.tar.gz /data/home/logs`。逐字段念：0 分、3 时——每天凌晨 3:00 整；日、月、周三段全是 `*`——不限定，每一天；命令 `tar -czf /tmp/nightly.tar.gz /data/home/logs`——把 /data/home/logs（第 11 章持久盘上的日志目录，里面躺着 14.13 备份日志一类的文件）打包压缩成一个包。五段式你现在应该已经能完整读它了。
 
 不确定某段写得对不对？第 4 章说的帮助三件套在这里的终极形态是 `man 5 crontab`——**注意是 5 不是 1**，这是「文件格式手册」的节号（manual section 5），`man 1 crontab` 讲的是命令行工具本身（-e/-l/-r），两个都要看，别只看一个就以为读完了。
 
 <br />
 
-## 14.3 crontab 命令与编辑器那点事
+## 15.3 crontab 命令与编辑器那点事
 
-管理自己的任务表用 `crontab` 命令，三个子命令：
+这一节解决「任务表怎么管」：怎么看、怎么写进去、怎么改和删。管理自己的任务表用 `crontab` 命令，四个常用姿势：
 
 | 命令 | 作用 |
 | --- | --- |
 | `crontab -e` | 编辑（edit）当前用户的任务表 |
 | `crontab -l` | 列出（list）当前任务，只读 |
 | `crontab -r` | **删除（remove）整个任务表**，没有任何确认 |
-| `crontab -u bookuser -l` | 以管理员身份查看别人（root 专属） |
+| `crontab -u bookuser -l` | 以管理员身份查看/管理别人的任务表（root 专属） |
 
-### 14.3.1 crontab -e 会打开一个你可能不认识的编辑器
+现在在你的云电脑上写下**第一条定时任务**。先用 `-l`（list）看看任务表现状——第一次看的人都会「碰壁」：
 
-`crontab -e` 首次运行，常常直接给你一个没见过全屏编辑器——不是没装 nano/vim，是它用了系统默认编辑器（Debian 上常常是 nano 或 vim.tiny，取决于有没有装 vim）。两种解法：
+```bash
+crontab -l
+```
+
+```text
+no crontab for root
+```
+
+这不是报错，是 cron 在说「root 这位用户还没有任务表」——一张白纸，正常。接着往里写 15.2 练过眼力的那条任务。演示里不用 `crontab -e`（它要开编辑器，15.3.1 细说），用更利落的「管道装载」：把任务行 `echo` 出来，竖线直接灌给 `crontab -`——那个 `-` 的意思是「从标准输入读任务表」（这也是生产上把版本库里的任务表文件灌进 cron 的标准姿势，15.3.2 还会提到）：
+
+```bash
+echo '0 3 * * * tar -czf /tmp/nightly.tar.gz /data/home/logs' | crontab -
+```
+
+（没有任何输出——Unix 的好规矩：没消息就是好消息。）落盘成功没有？**写完必复核**：
+
+```bash
+crontab -l
+```
+
+```text
+0 3 * * * tar -czf /tmp/nightly.tar.gz /data/home/logs
+```
+
+刚才那行任务原样躺进了任务表。两条提醒：其一，`crontab -l` 看到的才是真正落盘的，屏幕上编辑的和磁盘上的常有不符，「写完必 `-l`」要成为肌肉记忆；其二，这条任务的备份目标在 `/tmp`——`/tmp` 是内存文件系统，机器一重启就清空（第 11 章的分层），打个 3.4M 的演示包无伤大雅，**长期备份请指向 /data**（14.13 的 `backup-home.sh` 就是正经做法）。
+
+### 15.3.1 crontab -e 会打开一个你可能不认识的编辑器
+
+上面用管道装载躲开了编辑器，但日常增删改任务还是 `crontab -e` 顺手。`crontab -e` 首次运行，常常直接给你一个没见过的全屏编辑器——不是没装 nano/vim，是它用了系统默认编辑器（Debian 上常常是 nano 或 vim.tiny，取决于有没有装 vim）。两种解法：
 
 ```bash
 EDITOR=nano crontab -e        # 一次性指定本次用 nano
@@ -124,15 +178,15 @@ nano 的用法很简单：方向键移动，直接打字，底部一排 `^O`（C
 
 **crontab -e 保存退出时会自动做语法检查**，某行写错了会提示 `errors in crontab file, can't install`，这时候选「重新编辑」而不是强行写入。写完之后必须 `crontab -l` 复核一遍——屏幕上的和落盘的常常有出入，这是所有「我以为我加了任务」事故的第一现场。
 
-### 14.3.2 crontab -r：一键清空，没有后悔药
+### 15.3.2 crontab -r：一键清空，没有后悔药
 
 > **警告**：`crontab -r` **删除整个 crontab 文件，不弹确认、不进回收站**。误敲的经典现场：本来想 `-l` 看列表，手指一滑打成 `-r`，多年积累的几十条定时任务连同注释一秒清零，且 cron 不保留任何历史版本。安全替代做法：一、只想删某几条任务，用 `crontab -e` 进去手动注释或删除对应行，绝不用 `-r`；二、定期 `crontab -l > /data/home/backup/crontab-$(date +%F).txt` 留档（备份习惯详见第 16 章）；三、已经把 crontab 当「基础设施代码」管理的团队，直接在版本库里维护、用 `crontab file` 从文件装载，改任务走代码评审，和改生产代码一个待遇；四、真误删了也别慌，先停手别再写新任务，看看有没有最近一次 `-l` 导出的留档或监控系统里的任务记录可回溯。
 
 <br />
 
-## 14.4 系统级 cron：/etc/crontab 与 /etc/cron.d/
+## 15.4 系统级 cron：/etc/crontab 与 /etc/cron.d/
 
-用户级 crontab（`crontab -e` 维护的）一人一份，而系统级任务有另外两处合法住所，**格式是六字段——多出一列「以哪个用户身份运行」**：
+这一节解决「软件和系统自己把任务放哪」：除了你 `crontab -e` 维护的私人任务表，还有两处系统级住所。用户级 crontab（`crontab -e` 维护的）一人一份，而系统级任务有另外两处合法住所，**格式是六字段——多出一列「以哪个用户身份运行」**：
 
 ```bash
 cat /etc/crontab
@@ -151,17 +205,17 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
 逐列念第一行 `17 * * * * root cd / && run-parts --report /etc/cron.hourly`：每小时的第 17 分钟，以 root 执行 `run-parts`，把 `/etc/cron.hourly` 目录里的可执行脚本挨个跑一遍。
 
-- **文件头两行是变量**：`SHELL=` 指定这些任务用什么 shell；`PATH=` 显式给了完整路径——**这就是 14.6 第一个坑的官方答案：cron 不继承你登录环境里的 PATH，官方文件都老老实实自己写全**。你自己写 crontab 时也可以照抄这两行。
-- **run-parts 机制**：`/etc/cron.hourly`、`.daily`、`.weekly`、`.monthly` 是四个「脚本投放目录」，往里丢一个可执行脚本，到点自动跑，不需要写任何时间表达式。logrotate 的每日执行、anacron 的每日巡检都走这里。
+- **文件头两行是变量**：`SHELL=` 指定这些任务用什么 shell；`PATH=` 显式给了完整路径——**这就是 15.6 第一个坑的官方答案：cron 不继承你登录环境里的 PATH，官方文件都老老实实自己写全**。你自己写 crontab 时也可以照抄这两行。
+- **run-parts 机制**：`/etc/cron.hourly`、`.daily`、`.weekly`、`.monthly` 是四个「脚本投放目录」，往里丢一个可执行脚本，到点自动跑，不需要写任何时间表达式。在没启用 systemd timer 的机器上，logrotate 的每日执行就靠 `/etc/cron.daily`（我们这台机器上它是 logrotate.timer 驱动的，15.11 见分晓）。
 - `anacron` 那一串是另一套补跑机制：机器不是一直开机的（笔记本、偶尔 suspend 的云电脑），cron 到点没开机就永远错过了；anacron 记录「上次运行时间」，下次开机把错过的 daily/weekly/monthly 补上。你的电脑大概率装了（`command -v anacron`），一行 `test -x` 就是「有 anacron 就不必每日补刀」。
 
 `/etc/cron.d/` 是给软件包用的「投放口」：装个备份代理、监控 agent，它把 `包名` 文件往这一丢，里面照样是六字段格式。自己往这写文件时注意两条纪律：**文件名不能带小数点**（`my.job` 会被 run-parts 风格的工具忽略）、文件权限 644、属主 root。它比 `/etc/crontab` 干净在哪：一文件一任务，卸载软件时删文件就行，不会和你的手写任务缠在一起。
 
 <br />
 
-## 14.5 @快捷写法：六个特殊关键字
+## 15.5 @快捷写法：六个特殊关键字
 
-五段式记不住没关系，cron 内置了六个 `@` 开头的快捷方式：
+这一节是 15.2 的省力版：五段式记不住没关系，cron 内置了六个 `@` 开头的快捷方式：
 
 | 写法 | 等价五段式 | 含义 |
 | --- | --- | --- |
@@ -178,9 +232,11 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
 <br />
 
-## 14.6 cron 的三个坑：PATH、% 与没人收的邮件
+## 15.6 cron 的三个坑：PATH、% 与没人收的邮件
 
-### 14.6.1 坑一：PATH 极简
+这一节解决「为什么任务写好了却不出活」：cron 的三个经典坑，每个都给真实死法和解法。
+
+### 15.6.1 坑一：PATH 极简
 
 你在交互 shell 里跑得好好的命令，进了 crontab 就 `command not found`。原因：cron 启动的 shell 是个「干净环境」——不读你的 `.bashrc`、不继承你终端里的 PATH，用户 crontab 的默认 PATH 往往只有 `/usr/bin:/bin` 一类。你自己装的 `python3` 在 `/usr/local/bin`？自写脚本在 `/data/home/scripts`？统统不在默认搜索范围。
 
@@ -188,9 +244,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
 1. crontab 顶部显式声明，照抄系统文件的写法：`PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`。
 2. 脚本里所有命令用绝对路径（`/usr/bin/curl`、`/bin/date`）。怎么查绝对路径？第 14 章学过的 `command -v curl`。
-3. 脚本开头自检依赖：`command -v tar >/dev/null || { echo "FATAL: 找不到 tar"; exit 1; }`——第 14 章 13.10 的 `check_tools` 函数就是干这个的。
+3. 脚本开头自检依赖：`command -v tar >/dev/null || { echo "FATAL: 找不到 tar"; exit 1; }`——第 14 章 14.10 的 `check_tools` 函数就是干这个的。
 
-### 14.6.2 坑二：% 必须转义
+### 15.6.2 坑二：% 必须转义
 
 crontab 里命令是「一行文本」，而 **% 是 crontab 的保留字符**——它把「命令行」和「送进命令的标准输入」截断。也就是说，命令里裸写的 `%` 会被 cron 吃掉、理解成别的意思。想传字面量百分号，写 `\%`：
 
@@ -204,7 +260,7 @@ crontab 里命令是「一行文本」，而 **% 是 crontab 的保留字符**�
 
 最常踩的场景是 `date` 的格式串：`date '+%F'` 里的 `%F` 会让 cron 把命令从 `+` 后面截断，剩下的 `+%F` 变成「标准输入」喂给 `echo`，行为完全错乱。防御写法两条：crontab 里所有 `date` 的格式串写 `\%F`；或者更省心——**把复杂逻辑挪进脚本文件，crontab 里只留一行「执行某脚本」**，%、引号、管道全在脚本里解决，第 14 章的备份脚本就是这么设计的。
 
-### 14.6.3 坑三：输出进了一个不存在的邮箱
+### 15.6.3 坑三：输出进了一个不存在的邮箱
 
 cron 的默认行为：任务有任何标准输出/标准错误，就尝试**发一封邮件**给任务主人。问题是这台机器没有邮件服务（MTA，Mail Transfer Agent）——本地没有、也不会发出去。于是：要么输出丢失（你看不到），要么卡在本地邮件队列里越攒越多，你以为任务「跑得很安静」，其实它的哭喊都进了黑洞。
 
@@ -216,23 +272,23 @@ cron 的默认行为：任务有任何标准输出/标准错误，就尝试**发
 
 `>>` 追加写（别用 `>`，会覆盖昨天的记录）、`2>&1` 把错误也接进同一个文件——第 7 章《文本处理：grep / sed / awk》的重定向一节，在 cron 场合价值翻倍。想「只在出错时留证据」还有个进阶写法：`/path/script.sh > /dev/null 2>>/data/home/logs/err.log`（正常输出丢弃，错误单独留档）。顺带一句：真要在服务器上收 cron 邮件，得装 MTA（postfix 一类）并做发件域配置，那是中级课题，本书不展开——**学习阶段，重定向到文件就是完整答案**。
 
-> **SRE 贴士（生产 vs 实验室）**：实验室里 cron 任务失败的代价是你的一次困惑；生产上三条坑各有各的死法：PATH 坑让备份脚本静默不干活，一个月后磁盘故障才发现「上次成功备份是两个月前」；% 坑让日志里出现 `+` 和半行乱码；邮件坑最阴——监控系统本身没配好输出，故障时想查 cron 干了什么，什么都没有。生产上的对应纪律：任务的每一行输出都必须有去处（重定向到受管日志文件，再由 logrotate 接管，见 14.11）；PATH 显式声明；任务写进版本库并走评审。另外别忘了第 1 章的事实：这台云电脑空闲 30 分钟自动暂停。如实说明 suspend 期间的定时任务行为——suspend 时文件、内存、进程整体冻结保留，机器不运行，cron 也就不会执行；恢复之后，cron 按「恢复时刻的当前时间」重新排班，**冻结期间错过的时间点不补跑**（这是 cron 的通用行为）。唯一有补跑希望的是 anacron 接管的 daily/weekly/monthly（14.4 讲过），但它靠开机触发，suspend/resume 不重启就不触发，别当万能补丁。至于「恢复后 cron 守护进程是否原样活着、有没有延迟」这类细节依平台实现而异，别信网上的二手结论——练习 1 就是你的观察实验：挂上每分钟任务，suspend 十分钟再 resume，看日志断在哪、从几点接着记，用自己的眼睛下结论。生产上同理：凡是「错过要补、依赖要守」的任务，答案在 14.7 的 timer 加 `Persistent=true`。
+> **SRE 贴士（生产 vs 实验室）**：实验室里 cron 任务失败的代价是你的一次困惑；生产上三条坑各有各的死法：PATH 坑让备份脚本静默不干活，一个月后磁盘故障才发现「上次成功备份是两个月前」；% 坑让日志里出现 `+` 和半行乱码；邮件坑最阴——监控系统本身没配好输出，故障时想查 cron 干了什么，什么都没有。生产上的对应纪律：任务的每一行输出都必须有去处（重定向到受管日志文件，再由 logrotate 接管，见 15.11）；PATH 显式声明；任务写进版本库并走评审。另外别忘了第 1 章的事实：这台云电脑空闲 30 分钟自动暂停。如实说明 suspend 期间的定时任务行为——suspend 时文件、内存、进程整体冻结保留，机器不运行，cron 也就不会执行；恢复之后，cron 按「恢复时刻的当前时间」重新排班，**冻结期间错过的时间点不补跑**（这是 cron 的通用行为）。唯一有补跑希望的是 anacron 接管的 daily/weekly/monthly（15.4 讲过），但它靠开机触发，suspend/resume 不重启就不触发，别当万能补丁。至于「恢复后 cron 守护进程是否原样活着、有没有延迟」这类细节依平台实现而异，别信网上的二手结论——练习 1 就是你的观察实验：挂上每分钟任务，suspend 十分钟再 resume，看日志断在哪、从几点接着记，用自己的眼睛下结论。生产上同理：凡是「错过要补、依赖要守」的任务，答案在 15.7 的 timer 加 `Persistent=true`。
 
 <br />
 
-## 14.7 systemd timer：另一种「到点执行」
+## 15.7 systemd timer：另一种「到点执行」
 
-cron 之外，systemd 还提供官方定时器：**timer unit 到点触发一个 service unit**。它是第 13 章 unit 体系的自然延伸，先看一个最小实例，再和 cron 对比。
+这一节解决「cron 之外还有没有别的到点执行方案」：systemd 的 timer unit。cron 之外，systemd 还提供官方定时器：**timer unit 到点触发一个 service unit**。它是第 13 章 unit 体系的自然延伸，先造一个「每 5 分钟报一次时」的最小实例，再和 cron 对比。
 
-创建服务文件（timer 触发它）：
+创建服务文件（timer 到点触发它，跑完就退）：
 
 ```bash
 vim /etc/systemd/system/hello-tick.service
 ```
 
-```text
+```ini
 [Unit]
-Description=每分钟记一次时间的演示任务
+Description=每 5 分钟记一次时间的演示任务
 
 [Service]
 Type=oneshot
@@ -241,18 +297,19 @@ ExecStart=/bin/sh -c '/usr/bin/date "+%F %T" >> /data/home/logs/tick.log'
 
 （为什么套一层 `/bin/sh -c`？systemd 的 `ExecStart` 不经过 shell 解释，`>>` 这种重定向语法只有 shell 认得——凡是带引号、管道、重定向的命令都这么包一层，这正是第 13 章「ExecStart 要绝对路径、复杂命令套 sh -c」的复现。另外记得先 `mkdir -p /data/home/logs`，目录不在，脚本写得再对也写不进文件。）
 
-再创建配套的 timer 文件（**文件名必须 .timer，且引用的服务名必须真实存在**）：
+再创建配套的 timer 文件（**文件名必须 .timer，且引用的服务名必须真实存在**）。排班写法有两大流派：**单调流派**问「开机后多久、上次触发后多久」，**日历流派**（OnCalendar，稍后讲）问「几点几分」。我们用单调流派——开机 2 分钟后首跑，之后每 5 分钟一次：
 
 ```bash
 vim /etc/systemd/system/hello-tick.timer
 ```
 
-```text
+```ini
 [Unit]
-Description=每分钟触发一次 hello-tick.service
+Description=每 5 分钟触发一次 hello-tick.service
 
 [Timer]
-OnCalendar=*:0/1
+OnBootSec=2min
+OnUnitActiveSec=5min
 AccuracySec=1s
 
 [Install]
@@ -262,15 +319,30 @@ WantedBy=timers.target
 ```bash
 systemctl daemon-reload                 # 改了 unit 文件必须重载
 systemctl enable --now hello-tick.timer # 启动并设置为开机启用
-systemctl list-timers --all             # 看系统里所有计时器和下次触发时间
+systemctl list-timers --all --no-pager | head -12   # 看系统里所有计时器和下次触发时间
 ```
 
 ```text
-NEXT                        LEFT     UNIT              ACTIVATES
-Fri 2026-11-13 09:50:00 CST 12s      hello-tick.timer  hello-tick.service
+NEXT                            LEFT LAST                          PASSED UNIT                         ACTIVATES
+Tue 2026-12-15 01:16:11 UTC 4min 58s Tue 2026-12-15 01:11:11 UTC   1s ago hello-tick.timer             hello-tick.service
+Tue 2026-12-15 07:04:08 UTC 5h 52min Sun 2026-12-06 15:41:34 UTC  18h ago systemd-tmpfiles-clean.timer systemd-tmpfiles-clean.service
+Wed 2026-12-16 00:11:08 UTC      22h Tue 2026-12-15 01:04:03 UTC 7min ago logrotate.timer              logrotate.service
+-                                  - -                                  - apt-daily-upgrade.timer      -
+-                                  - -                                  - apt-daily.timer              -
+-                                  - -                                  - dpkg-db-backup.timer         -
+-                                  - -                                  - e2scrub_all.timer            -
+-                                  - -                                  - fstrim.timer                 -
+
+8 timers listed.
 ```
 
-（还有一类基于「开机后过了多久」的写法：`OnBootSec=5min`、`OnUnitActiveSec=1h`，前者开机 5 分钟后触发，后者「上次触发后每小时再来一次」；再加 `Persistent=true`，错过的触发在下次开机补办——这正是 cron 没有而 systemd timer 有的能力。）`OnCalendar` 的语法速查：
+![systemctl list-timers 查看所有计时器](/vol1-linux/assets/ch15/01-ch15-list-timers.png)
+
+*图 15-1　`systemctl list-timers --all` 真实输出：NEXT/LEFT 列出每个计时器的下次触发时间，自建的 hello-tick.timer 也在列*
+
+学会读这张表，六列各有分工：**NEXT** 下次触发时刻；**LEFT** 还有多久（4min 58s——你现在盯着它等，就能看一次现场直播）；**LAST / PASSED** 上次触发时刻和已经过去了多久；**UNIT** 计时器本身；**ACTIVATES** 它到点会叫醒的服务。两个值得多看一眼的细节：其一，hello-tick 的 NEXT 和 LAST 正好差 5 分钟（01:11:11 → 01:16:11）——这就是 `OnUnitActiveSec=5min` 在真实机器上的样子，节拍稳得像节拍器；其二，下面几行 NEXT/LEFT 全是 `-` 的计时器（apt-daily、fstrim 这些）是系统预置、但当前没有排班的——`--all` 把它们也列出来，是让你知道系统里有哪些候选，想启用谁再 `systemctl enable --now` 谁。表里还有一位熟人先记下名字：**logrotate.timer**——你的日志轮转（15.11）就是它每天到点驱动的；systemd-tmpfiles-clean.timer 则负责定期清理临时文件。另外注意时间列显示的是这台机器的系统时区（UTC），你自己机器上显示什么时区就是什么。
+
+（另一派「照日历排班」的 OnCalendar 写法，适合「每天 02:00」「每周一 09:00」这类固定钟点；搭配 `Persistent=true`，错过的触发在下次开机补办——这正是 cron 没有而 systemd timer 有的能力。）`OnCalendar` 的语法速查：
 
 | OnCalendar | 含义 |
 | --- | --- |
@@ -296,9 +368,11 @@ timer 的两个独门优势：**触发时间可以被 `systemctl list-timers` �
 
 <br />
 
-## 14.8 日志体系：从 syslog 到 journald
+## 15.8 日志体系：从 syslog 到 journald
 
-### 14.8.1 一段简史与「实话实说」
+下半场换主题：这一节回答「系统把发生的事记在哪」——日志的两代体系，以及你这台机器上真实是哪一套。
+
+### 15.8.1 一段简史与「实话实说」
 
 Linux 世界的日志经历过一次换代。早年所有进程都往一个叫 **syslog（系统日志）** 的通道写：应用程序调用 `syslog()` 函数（或写 `/dev/log` 这个 Unix 套接字），由一个常驻的 syslog daemon（Debian 上是 **rsyslog**）收下，按「谁写的、多严重」分流写进 `/var/log/` 下的各个文件。这套机制活了三十年，文件+文本的形式是无数运维吃饭的本事。
 
@@ -314,7 +388,7 @@ apt  dmesg  dpkg.log  fsck  journal  private  wtmp
 
 （你机器上可能略有差别，以实际为准。）看清现实：**`/var/log/syslog`、`/var/log/auth.log` 这些传统文件默认不存在**——它们只有装了 rsyslog 之后才会出现。想看认证日志怎么办？不装 rsyslog 也看得到，用第 13 章预告的姿势：`journalctl -u ssh`（ssh 服务的认证记录同样在 journal 里）。如果团队有「盯着 /var/log/auth.log 干活」的老习惯，`apt install rsyslog` 就回到传统世界，毫不冲突——两套收集者可以并存，journald 收 journal、rsyslog 继续写它的文件（还多一条「把 journal 内容也转发给 rsyslog」的管道）。
 
-### 14.8.2 facility 与 level：日志的两个维度
+### 15.8.2 facility 与 level：日志的两个维度
 
 syslog 世界给每条消息打两个标签，理解这两个概念，`logger`、`journalctl -p`、防火墙和 fail2ban 的配置全都能读懂：
 
@@ -333,7 +407,7 @@ syslog 世界给每条消息打两个标签，理解这两个概念，`logger`�
 
 写日志、筛日志都用这两个坐标：`logger -p cron.warning "任务超时"` 的意思就是「以 cron 类别、warning 级别写一条」。
 
-### 14.8.3 /var/log 三剑客：不走 syslog 的那几位
+### 15.8.3 /var/log 三剑客：不走 syslog 的那几位
 
 虽然 syslog 文件默认缺席，`/var/log` 里这几位是包管理工具和内核自己写的、不依赖 syslog，一直在你盘上：
 
@@ -344,22 +418,25 @@ tail -3 /var/log/apt/history.log
 ```
 
 ```text
-2026-11-13 09:12:04 install curl:amd64 <none> 8.x.y
-2026-11-13 09:12:04 status half-installed curl:amd64 8.x.y
-2026-11-13 09:12:04 configure curl:amd64 8.x.y <none>
+2026-11-13 09:12:04 install hello:amd64 <none> 2.10-5
+2026-11-13 09:12:04 status half-installed hello:amd64 2.10-5
+2026-11-13 09:12:04 configure hello:amd64 2.10-5 <none>
 ```
 
 ```text
 Start-Date: 2026-11-13  09:11:58
-Commandline: apt install curl
-Install: curl:amd64 (8.x.y), libcurl4t64:amd64 (…)
+Commandline: apt install hello
+Install: hello:amd64 (2.10-5)
+End-Date: 2026-11-13  09:12:04
 ```
 
-三剑客的排障价值：`dpkg.log` 逐包记录装了什么、什么时候、哪个版本——「这台机器上的 nginx 谁装的、哪天的」用它回答；`apt/history.log` 记录每条 apt 命令和结果——「上礼拜谁升级了系统、升了什么包」用它回答；`/var/log/fsck`、`dmesg` 老两位留给启动和内核事件（内核消息现在也能用 `journalctl -k` 看，见下一节）。**「/var/log 下什么都没有」的排查惯性要改掉了：Debian 13 的第一现场是 journal，文件在其次**——这是新一代运维和十年前教材的最大差别。
+三剑客的排障价值：`dpkg.log` 逐包记录装了什么、什么时候、哪个版本（上面这个 hello 就是第 10 章装的那个示例包，2.10-5）——「这台机器上的 nginx 谁装的、哪天的」用它回答；`apt/history.log` 记录每条 apt 命令和结果——「上礼拜谁升级了系统、升了什么包」用它回答；`/var/log/fsck`、`dmesg` 老两位留给启动和内核事件（内核消息现在也能用 `journalctl -k` 看，见下一节）。**「/var/log 下什么都没有」的排查惯性要改掉了：Debian 13 的第一现场是 journal，文件在其次**——这是新一代运维和十年前教材的最大差别。
 
 <br />
 
-## 14.9 journalctl 全家桶：二进制日志的正确打开方式
+## 15.9 journalctl 全家桶：二进制日志的正确打开方式
+
+这一节是日志的「检索课」：journal 是二进制的，不能直接 cat，得用 journalctl 这台「查询器」，参数一个一个认。
 
 journald 把日志收进 `/var/log/journal`（持久化存储，机器重启还在；拿不到持久盘时退回 `/run/log/journal`，重启即失）。读它用 `journalctl`，参数逐个过：
 
@@ -396,37 +473,54 @@ Nov 13 09:51:12 book systemd[1]: Started Session 3 of user root.
 Nov 13 09:51:33 book sshd[812]: Accepted publickey for root from 10.0.0.5 port 55412 ssh2
 ```
 
-时间戳精确到秒（要亚秒精度用 `-o short-precise`）、每行带主机名、进程名和 PID（`sshd[812]` 就是），这就是二进制日志比纯文本多出来的元数据。`-b -1` 的诚实提醒：**如果这台机器从开机到现在还没重启过（或 suspend 恢复不算重启），上一次启动的日志可能不存在或为空**，`-b -1` 报 `Journal prefix not found` 不是命令写错了，是真的没有。
+（下面随手贴一组长这样的输出，时间以你的机器为准。）时间戳精确到秒（要亚秒精度用 `-o short-precise`）、每行带主机名、进程名和 PID（`sshd[812]` 就是），这就是二进制日志比纯文本多出来的元数据。`-b -1` 的诚实提醒：**如果这台机器从开机到现在还没重启过（或 suspend 恢复不算重启），上一次启动的日志可能不存在或为空**，`-b -1` 报 `Journal prefix not found` 不是命令写错了，是真的没有。
 
 > **警告**：`journalctl --vacuum-time=7d`（以及 `--vacuum-size=500M`）清理的是**归档的旧日志文件**，它不碰「当前活跃」的日志文件——所以清理后 `--disk-usage` 常常降得没有预期多，这不是命令没用，是设计如此。更要注意的是：vacuum 是**不可逆删除**，故障复盘没做完就 vacuum，等于亲手销毁证据。安全替代做法：一、先 `journalctl --disk-usage` 量一下实际占用再决定动不动手（默认配置下 journal 上限一般是所在文件系统的 10%，以你量到的数为准）；二、要「当场腾空间」但复盘还没做完，先用 `journalctl -u nginx --no-pager > /data/home/nginx.log` 把要留的证据导出到持久盘，再 vacuum；三、根治靠改 `/etc/systemd/journald.conf`（如 `SystemMaxUse=500M`）并 `systemctl restart systemd-journald`，改配置比事后 vacuum 体面——后者只是删证据，前者从源头控总量。
 
 <br />
 
-## 14.10 logger：给自己的脚本接上日志通道
+## 15.10 logger：给自己的脚本接上日志通道
 
-脚本和系统工具一样有权写日志，用 `logger`（syslog 家族的命令行客户端，journald 环境里直接进 journal）：
+这一节解决「我的脚本怎么把状态喊进系统日志」：用 `logger`，一条命令把事件记进 journal。`logger` 是 syslog 家族的命令行客户端（syslog：各程序统一递送日志的老协议；在这台 journald 机器上，logger 的消息直接进 journal）。动手试最直观——现在在你的云电脑上敲第一条：
 
 ```bash
-logger "backup-home.sh 手动跑一次"
-logger -t backup -p user.notice "备份完成，大小 3.4M"   # -t 打标签，-p 指定类别.级别
-logger -t backup -p user.err "备份失败：磁盘只读"
-journalctl -t backup -n 3 --no-pager                    # -t 按标签反查
+logger -t backup -p user.notice 'backup done, size 3.4M'
+```
+
+（敲下去没有任何输出——logger 只是默默把信投进 journal。眼熟吗？`size 3.4M` 正是 14.13 备份脚本产出的包大小，我们就当这是它跑完后报的一声平安。）信投进去了，怎么取？用 journalctl 的 `-t` 参数按标签反查：
+
+```bash
+journalctl -t backup -n 3 --no-pager | tail -4
 ```
 
 ```text
-Nov 13 09:52:41 book backup[1903]: 备份完成，大小 3.4M
-Nov 13 09:52:44 book backup[1903]: 备份失败：磁盘只读
+Dec 15 01:11:14 book backup[2559250]: backup done, size 3.4M
 ```
 
-三个参数值回票价：`-t 标签` 相当于给消息盖章（反查时 `journalctl -t 备份` 一把捞出）；`-p 类别.级别` 决定它落在 14.8.2 坐标系哪里；`-i` 连 PID 一起记（`[1903]` 就是）。**和第 14 章「脚本自己 `echo` 到日志文件」并不冲突**，分工是：脚本的业务流水（备份了哪些文件、多大）写自己的日志文件（`tee -a`，13.13 的做法）；**状态和故障事件（开始、失败、完成）同时 logger 一条进 journal**，这样 `journalctl` 一个入口就能看到全系统的健康事件，不必记住每个脚本的日志路径。生产脚本两边都写，就是这个原因。
+![logger 打标 + journalctl -t 反查](/vol1-linux/assets/ch15/02-ch15-logger-journal.png)
+
+*图 15-2　真实演示：`logger -t backup` 打上一条状态事件，`journalctl -t backup` 按标签一把反查*
+
+逐段拆这行日志：`Dec 15 01:11:14` 时间戳；`book` 主机名；`backup[2559250]` 里，backup 是 `-t` 打的标签，方括号里是这条消息的 PID；最后是你写的原话。隔一会儿再敲一条不同的消息（`sleep 1` 停一秒，好让两条日志时间错开），看看 journal 怎么记账：
+
+```bash
+logger -t backup -p user.notice "backup ok, size 3.4M"; sleep 1; journalctl -t backup --no-pager | tail -3
+```
+
+```text
+Dec 15 01:11:14 book backup[2559250]: backup done, size 3.4M
+Dec 15 01:33:07 book backup[2572280]: backup ok, size 3.4M
+```
+
+两条都在：**journal 是流水账不是黑板**——新事件往下追加，旧的不覆盖；而且两次 PID 不一样（2559250 → 2572280），说明这是两次独立的调用。三个参数值回票价：`-t 标签` 相当于给消息盖章（反查时 `journalctl -t backup` 一把捞出）；`-p 类别.级别` 决定它落在 15.8.2 坐标系哪里（比如失败时打一条 `logger -t backup -p user.err "备份失败：磁盘只读"`，级别就是 err 而不是 notice）；`-i` 连 PID 一起记（`[2559250]` 就是）。**和第 14 章「脚本自己 `echo` 到日志文件」并不冲突**，分工是：脚本的业务流水（备份了哪些文件、多大）写自己的日志文件（`tee -a`，14.13 的做法）；**状态和故障事件（开始、失败、完成）同时 logger 一条进 journal**，这样 `journalctl` 一个入口就能看到全系统的健康事件，不必记住每个脚本的日志路径。生产脚本两边都写，就是这个原因。
 
 > **SRE 贴士**：判断「一个任务昨晚有没有正常跑」，别急着翻脚本自己的日志文件——先 `journalctl -t backup --since yesterday` 一眼看状态事件（成功/失败的开场和收场），再决定要不要钻进流水明细。另一个少有人用的好习惯：把 `local0`~`local7` 这八个自定义 facility 分门别类（比如 `local1` 给备份、`local2` 给监控采集），`logger -p local1.info` 一打，`journalctl SYSLOG_FACILITY=1` 就能按类回捞——多脚本系统里，这比每个脚本各起一个日志文件清爽得多。
 
 <br />
 
-## 14.11 logrotate：日志的「保质期管理」
+## 15.11 logrotate：日志的「保质期管理」
 
-日志不轮转，磁盘必满——第 11 章「磁盘满排查」的头号嫌疑人就是没人管的日志文件。**logrotate 是 Debian 上的日志管家**，每天被 `/etc/cron.daily` 叫醒一次，按配置把日志「切一刀、压起来、留几份、扔旧的」。
+这一节解决「日志无限增长怎么办」。日志不轮转，磁盘必满——第 11 章「磁盘满排查」的头号嫌疑人就是没人管的日志文件。**logrotate 是 Debian 上的日志管家**，每天被叫醒一次，按配置把日志「切一刀、压起来、留几份、扔旧的」。叫醒它的是谁？**这台机器上是 logrotate.timer**——15.7 图 15-1 的输出里就有它（NEXT 指向第二天凌晨 00:11）；在没启用 systemd 的老环境里，则由 `/etc/cron.daily/logrotate` 脚本（15.4 的投放目录）负责。两条路殊途同归：每天一次。
 
 ```bash
 dpkg -l logrotate >/dev/null 2>&1 || echo "没装的话: apt install logrotate"
@@ -463,7 +557,7 @@ include /etc/logrotate.d
 vim /etc/logrotate.d/nginx
 ```
 
-```text
+```conf
 /data/home/logs/nginx/*.log {
     daily
     rotate 14
@@ -491,13 +585,13 @@ logrotate -f /etc/logrotate.d/nginx     # -f = force：不等排期，立刻强�
 man 8 logrotate                         # 完整手册在手
 ```
 
-（`-d` 会打印它「将要做什么」的一大段，验证配置正确性的标准姿势。）两个补充事实：`/var/lib/logrotate/status`（state 文件）记录「每个日志文件上次轮转是哪一天」，logrotate 靠它决定今天该不该切——**误删它，所有日志会被当成「从没切过」，下次全部重切**；其二，Debian 上的每日触发不是 cron 五段式而是 `/etc/cron.daily/logrotate` 脚本（第 14.4 讲过的投放目录），所以「我的日志怎么每天半夜被切」——去那看。
+（`-d` 会打印它「将要做什么」的一大段，验证配置正确性的标准姿势。）两个补充事实：`/var/lib/logrotate/status`（state 文件）记录「每个日志文件上次轮转是哪一天」，logrotate 靠它决定今天该不该切——**误删它，所有日志会被当成「从没切过」，下次全部重切**；其二，这台机器上的每日触发不是 cron 五段式，而是 15.7 表里那个 **logrotate.timer**（想看它几点干活：`systemctl list-timers` 里找它的 NEXT，执行记录用 `journalctl -u logrotate.service` 查）；没有 systemd 的老环境则走 `/etc/cron.daily/logrotate`（15.4 的投放目录）。「我的日志怎么每天被切了」——答案就在这两处。
 
 <br />
 
-## 14.12 实战排障案例：网站挂了，从 curl 到 journalctl
+## 15.12 实战排障案例：网站挂了，从 curl 到 journalctl
 
-现在把本章所有工具串成一次完整的故障定位。背景：第 17 章《综合实战：从零部署并加固一个 Web 服务》会正式部署的官网，提前从第 10 章先装个 nginx 做案例主角。某天早上 9:47，收到「网站打不开」的告警。**排障纪律：全程只读诊断优先、一次只动一个变量、每步记录发现**，时间线如下：
+这一节把本章所有工具串成一次完整的故障定位——先看别人怎么做，下一章的演练照这个章法来。背景：第 17 章《综合实战：从零部署并加固一个 Web 服务》会正式部署的官网，提前从第 10 章先装个 nginx 做案例主角。某天早上 9:47，收到「网站打不开」的告警。**排障纪律：全程只读诊断优先、一次只动一个变量、每步记录发现**，时间线如下：
 
 | 时间 | 动作 | 命令 | 发现 |
 | --- | --- | --- | --- |
@@ -516,9 +610,9 @@ man 8 logrotate                         # 完整手册在手
 
 <br />
 
-## 14.13 集中日志展望：卷 5 见
+## 15.13 集中日志展望：卷 5 见
 
-本章走到的是「单机日志」的尽头：一台机器上 journal + `/var/log` + logrotate 自给自足。生产的真相是：**你管理的不是一台机器**——故障发生时，问题往往横跨 web 层、应用层、数据库层三台以上机器的日志，靠 SSH 逐台 `tail` 是石器时代。
+这一节收个尾，也开个窗户：单机日志看完了，几十台机器怎么办？本章走到的是「单机日志」的尽头：一台机器上 journal + `/var/log` + logrotate 自给自足。生产的真相是：**你管理的不是一台机器**——故障发生时，问题往往横跨 web 层、应用层、数据库层三台以上机器的日志，靠 SSH 逐台 `tail` 是石器时代。
 
 **集中式日志（centralized logging）** 是答案：每台机器上的 agent 把日志实时送到中央存储（Elasticsearch/Loki/ClickHouse 一类），一个查询界面搜全集群，按时间线还原跨服务故障。第 17 章的 health check、fail2ban、nginx 都会留下日志痕迹，卷 5《可观测性》会把它们汇成查询、仪表盘与告警——本章你只需要知道：**journalctl 练熟的「按 unit、按时间窗、按级别」三件套，正是集中日志平台的查询语言**；`logger` 打点、logrotate 管本地的习惯，就是将来 agent 转发的地基。别急，先把一台机器看明白。
 
@@ -530,17 +624,19 @@ man 8 logrotate                         # 完整手册在手
 
 ```bash
 # 定时任务
-crontab -e -l -r        # 用户级；-r 是核武器，删单行走 -e
+crontab -e -l -r        # 用户级；-r 是核武器，删单行走 -e；写完必 crontab -l 复核
+echo '任务行' | crontab -   # 管道装载（本机第一条 0 3 * * * 任务就是这么进去的）
 */5 * * * * cmd         # 五段式：分 时 日 月 周（周 0/7 都是周日）；* */n a-b a,b
 @daily /path/script.sh  # 六个 @ 快捷；@reboot 只跑一次，别当服务用
 PATH=... 开头顶格声明    # 坑一：环境极简，命令要么绝对路径要么 command -v 自检
 命令里的 % 一律写 \%     # 坑二：% 是 crontab 保留字符
 >> /data/home/logs/x.log 2>&1   # 坑三：没 MTA，输出必须重定向到文件
-systemctl enable --now x.timer   # timer 路线：OnCalendar + Persistent=true 补跑
+systemctl enable --now x.timer   # timer 路线：OnCalendar（日历）/OnUnitActiveSec（单调）+ Persistent=true 补跑
+systemctl list-timers --all      # 本机 logrotate 每日轮转由 logrotate.timer 驱动
 
 # 日志
 journalctl -e -f -u nginx -b -1 -k --since "..." -p err   # journal 全家桶
-logger -t tag -p user.notice "..."   # 脚本主动写 journal
+logger -t backup -p user.notice "backup done, size 3.4M"  # 脚本主动写 journal，journalctl -t backup 反查
 /var/log/dpkg.log /var/log/apt/history.log   # 不走 syslog 的三剑客
 logrotate -d /etc/logrotate.conf    # 只演习不动手；status 在 /var/lib/logrotate/status
 ```
@@ -549,17 +645,17 @@ logrotate -d /etc/logrotate.conf    # 只演习不动手；status 在 /var/lib/l
 
 ## 动手练习
 
-1. 查看并整理你的 cron：`crontab -l` 看现状（空的正常），然后用 `crontab -e` 加一条**每 5 分钟**向 `/data/home/logs/cron-test.log` 追加一行「时间戳 + 磁盘使用率」的任务（提示：`date` 直接放脚本里，避开 `%` 坑），等 10 分钟后 `cat` 日志确认跑了起来。练完用 `crontab -e` 注释掉它。
-2. 照 14.6.1 写一个「防翻车」版 cron 任务：顶部声明 `PATH=`，命令用绝对路径执行第 14 章的 `backup-home.sh`，输出重定向到 `/data/home/logs/backup.log`，`2>&1` 不许省；跑一次验证日志里有「开始/完成/退出码」三行。然后故意把脚本里的 `tar` 改成 `tarr`，观察下一次运行日志里记录了什么错误——这就是 14.6.1 说的「必须留输出」的价值。
-3. 对照 14.7 写一个自己的 systemd timer：`tick.service` + `tick.timer`，每分钟用 `date` 往 `/data/home/logs/tick.log` 追加一行；`systemctl enable --now`，`systemctl list-timers` 看到自己的 timer，`journalctl -u tick.service` 能看到执行记录。和练习 1 的 cron 任务对比一次，写下你更愿意在生产上选哪个、为什么。
+1. 查看并整理你的 cron：`crontab -l` 看现状（出现 `no crontab for root` 就是白纸一张，正常；15.3 已经替你写过一条 `0 3 * * *` 的演示任务，先看清它），然后用 `crontab -e` 加一条**每 5 分钟**向 `/data/home/logs/cron-test.log` 追加一行「时间戳 + 磁盘使用率」的任务（提示：`date` 直接放脚本里，避开 `%` 坑），等 10 分钟后 `cat` 日志确认跑了起来。练完用 `crontab -e` 注释掉它。
+2. 照 15.6.1 写一个「防翻车」版 cron 任务：顶部声明 `PATH=`，命令用绝对路径执行第 14 章的 `backup-home.sh`，输出重定向到 `/data/home/logs/backup.log`，`2>&1` 不许省；跑一次验证日志里有「开始/完成/退出码」三行。然后故意把脚本里的 `tar` 改成 `tarr`，观察下一次运行日志里记录了什么错误——这就是 15.6.1 说的「必须留输出」的价值。
+3. 对照 15.7 写一个自己的 systemd timer：`tick.service` + `tick.timer`，每分钟用 `date` 往 `/data/home/logs/tick.log` 追加一行（两大流派各写一版更好：单调流派 `OnUnitActiveSec=1min`，日历流派 `OnCalendar=*:0/1`，体会它们 NEXT 列的差别）；`systemctl enable --now`，`systemctl list-timers` 看到自己的 timer，`journalctl -u tick.service` 能看到执行记录。和练习 1 的 cron 任务对比一次，写下你更愿意在生产上选哪个、为什么。
 4. 日志三剑客与 journal：`tail /var/log/dpkg.log` 找出你最近装的一个包；`journalctl -u ssh --since today` 翻今天的 ssh 记录；`journalctl -b -p err` 看本次启动以来的错误。再用 `logger -t drill -p user.warning "排障演练 2026-11-13"` 打一条自己的日志，然后 `journalctl -t drill` 把它捞出来。
 5. logrotate 实验：给 `/data/home/logs/nginx/access.log`（自己 `mkdir -p` + 灌几行假数据造出来）写一个 `/etc/logrotate.d/drill`，要求 daily、rotate 3、compress、missingok、notifempty；先 `logrotate -d` 演习，再 `logrotate -f /etc/logrotate.d/drill` 强制切一次，`ls -lh` 看切割与压缩结果；跑第二次强制切，确认旧文件从 `.1.gz` 顺延为 `.2.gz`、`/var/lib/logrotate/status` 里出现了轮转日期记录。
-6. 综合排障演练：模仿 14.12 做一次完整定位——装好 nginx 后正常访问一次 `curl http://127.0.0.1/`，然后 `systemctl stop nginx` 制造故障，按「curl → ss → systemctl status → journalctl --since」四步把现象和证据记进 `/data/home/logs/drill-report.md`，最后 `systemctl start nginx` 恢复并验证。复盘时回答：每一步命令各自的「判据」是什么。
+6. 综合排障演练：模仿 15.12 做一次完整定位——装好 nginx 后正常访问一次 `curl http://127.0.0.1/`，然后 `systemctl stop nginx` 制造故障，按「curl → ss → systemctl status → journalctl --since」四步把现象和证据记进 `/data/home/logs/drill-report.md`，最后 `systemctl start nginx` 恢复并验证。复盘时回答：每一步命令各自的「判据」是什么。
 
 > **参考答案**：
 > 1. crontab 行参考 `*/5 * * * * /data/home/scripts/cron-test.sh`，脚本里 `echo "$(date '+%F %T') disk=$(df -h /data | awk 'NR==2 {print $5}')" >> /data/home/logs/cron-test.log`；等两轮确认两条以上记录；注释后 cron 仍会保留该文件，只是不再执行。
-> 2. 三行（开始/完成/退出码）来自 13.13 的 `log()` + `trap cleanup EXIT`；改成 `tarr` 后，`set -e` + `command not found` 会记下失败和退出码 127——若不做重定向，这些证据会进黑洞（14.6.3）。
-> 3. timer 文件照 14.7；`systemctl list-timers` 里 NEXT 列刷新正常、`journalctl -u tick.service` 有执行记录即为成功。选择上生产优先 timer 的理由：日志直接进 journal、有 `Persistent=true` 补跑、时间可统一审视；cron 胜在通用和五段式紧凑。
+> 2. 三行（开始/完成/退出码）来自 14.13 的 `log()` + `trap cleanup EXIT`；改成 `tarr` 后，`set -e` + `command not found` 会记下失败和退出码 127——若不做重定向，这些证据会进黑洞（15.6.3）。
+> 3. timer 文件照 15.7；`systemctl list-timers` 里 NEXT 列刷新正常、`journalctl -u tick.service` 有执行记录即为成功。选择上生产优先 timer 的理由：日志直接进 journal、有 `Persistent=true` 补跑、时间可统一审视；cron 胜在通用和五段式紧凑。
 > 4. `tail /var/log/dpkg.log` 按时间戳找最近一条 install/configure；`journalctl -u ssh --since today` 能看到 `Accepted publickey` 一类记录（云电脑上 ssh 走平台通道，看不到记录属正常，如实记录即可）；`logger` 一条后 `journalctl -t drill -n 3` 应能按标签捞出。
-> 5. 配置里只有 `compress` 没有 `delaycompress`，所以第一次 `-f` 后直接出现 `access.log.1.gz`；第二次后旧文件顺延成 `access.log.2.gz`、新切下的变成 `.1.gz`；`rotate 3` 意味着 `.4.gz` 出现时 `.1.gz` 会被删。drill 配置没写 `create`，所以切割后原文件不重建——这正是生产配置要写 `create` 的原因（14.11 案例就有）。`-d` 输出里应有 `considering log ... log needs rotating`；status 文件 `/var/lib/logrotate/status` 里出现该日志文件的轮转日期。
+> 5. 配置里只有 `compress` 没有 `delaycompress`，所以第一次 `-f` 后直接出现 `access.log.1.gz`；第二次后旧文件顺延成 `access.log.2.gz`、新切下的变成 `.1.gz`；`rotate 3` 意味着 `.4.gz` 出现时 `.1.gz` 会被删。drill 配置没写 `create`，所以切割后原文件不重建——这正是生产配置要写 `create` 的原因（15.11 案例就有）。`-d` 输出里应有 `considering log ... log needs rotating`；status 文件 `/var/lib/logrotate/status` 里出现该日志文件的轮转日期。
 > 6. 四步判据：curl 退出码 7（连不上）→ `ss` 无 80 监听 → `systemctl status` 显示 `inactive (dead)`（这是 stop，不是 failed，注意区别）→ `journalctl --since` 有 `Stopped nginx` 记录；start 后 `curl http://127.0.0.1/` 返回欢迎页即闭环。

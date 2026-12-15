@@ -7,13 +7,15 @@ title: "第 9 章 进程管理与系统监控"
 > 前面几章我们一直在和「文件」打交道：查看、创建、删除、赋权。但服务器真正干活的是「进程（Process）」——nginx 在响应请求、sshd 在等待连接、你的 shell 命令在执行。这一章把镜头从文件转向进程：怎么看到它们、怎么控制它们、怎么在系统变慢时知道是谁在作怪。监控与排障，是 SRE 日常里最高频的功课。
 
 > **本章目标**
-> - 能解释程序、进程、PID/PPID、fork/exec 的关系，并用 `ps aux`、`ps -ef` 读懂进程的每一列。
-> - 能用 `top` 判断系统是否真的忙（重点是 load average 的正确读法），并用信号和作业控制管理前台/后台/挂起的进程。
-> - 能把一个长任务安全地丢到后台持久运行（nohup / tmux），并用 `free`、`vmstat` 等一組命令说清机器的健康狀況。
+> - 能解释程序、进程、PID/PPID、fork/exec 的关系，并用 `ps aux`、`ps -ef` 读懂进程的每一列（包括真机开头那一排方括号内核线程）。
+> - 能用 `top` 判断系统是否真的忙（重点是头部五行的逐字段读法、load average 的正确解读），并用信号和作业控制管理前台/后台/挂起的进程。
+> - 能把一个长任务安全地丢到后台持久运行（nohup / tmux），并用 `free`、`vmstat` 等一组命令说清机器的健康状况。
 
-## 8.1 程序与进程：从一份代码到一个活着的实体
+## 9.1 程序与进程：从一份代码到一个活着的实体
 
-### 8.1.1 程序（Program）vs 进程（Process）
+这一节解决什么问题：先把"进程"这个词掰开——它跟"程序"差在哪、怎么认（PID/PPID）、怎么生（fork/exec）。概念不清，后面 ps 输出的每一列都读不懂。
+
+### 9.1.1 程序（Program）vs 进程（Process）
 
 **程序是躺着的，进程是跑着的。**
 
@@ -22,20 +24,21 @@ title: "第 9 章 进程管理与系统监控"
 
 用人话说：程序是菜谱，进程是按菜谱实际炒出来的那一盘菜。菜谱可以抄无数份，菜可以同时炒很多盘。
 
-### 8.1.2 PID 与 PPID
+### 9.1.2 PID 与 PPID
 
-内核给每个进程发一个唯一身份证，叫 **PID（Process ID，进程标识符）**，从 1 开始递增（达到上限后回收复用）。1 号进程是系统里所有进程的祖宗——在 Debian 13 上就是 systemd（详见第 13 章《systemd 与服务管理》）。
+内核给每个进程发一个唯一身份证，叫 **PID（Process ID，进程标识符）**，从 1 开始递增（达到上限后回收复用——用完一轮就从头找空号再发，所以运行久了的机器上会见到很大的 PID，本章真机演示里你就会亲眼看到一个七位数）。1 号进程是系统里所有进程的祖宗——在 Debian 13 上就是 systemd（详见第 13 章《systemd 与服务管理》）。
 
-每个进程还有 **PPID（Parent PID，父进程标识符）**，记录它是谁生出来的。父子关系构成一棵倒挂的树：
+每个进程还有 **PPID（Parent PID，父进程标识符）**，记录它是谁生出来的。父子关系构成一棵倒挂的树（示意，PID 以你的机器为准）：
 
 ```text
 systemd(1)
-├─ sshd(812)
-│   └─ bash(901)          ← 你 instabox ssh book 进来后的交互 shell
-│       └─ sleep(1234)    ← 你敲的命令
-├─ nginx(650)
-│   ├─ nginx(651)         ← worker 进程，master 生出来的
-│   └─ nginx(652)
+├─ sshd(1540)
+│   └─ sshd(2570)          ← 你 instabox ssh book 进来后的会话进程
+│       └─ bash(2580)      ← 你的交互 shell
+│           └─ sleep(3105) ← 你敲的命令
+├─ nginx(612)
+│   ├─ nginx(650)          ← worker 进程，master 生出来的
+│   └─ nginx(651)
 └─ containerd(540)
 ```
 
@@ -47,7 +50,7 @@ ps -ef --forest | head -20
 
 `--forest` 用 ASCII 线条画出父子关系，哪个进程派生谁一目了然。
 
-### 8.1.3 fork 与 exec：新进程是怎么诞生的
+### 9.1.3 fork 与 exec：新进程是怎么诞生的
 
 Linux 创建新进程的经典两步是 **fork + exec**：
 
@@ -57,14 +60,14 @@ Linux 创建新进程的经典两步是 **fork + exec**：
 shell 执行 `sleep 100` 的完整过程：
 
 ```text
- 你的 shell (PID 901)
+ 你的 shell (PID 2580)
       │  你敲下：sleep 100 并回车
       ▼
- fork() ──► 内核复制出一个子进程 (PID 1234，暂时还是 shell 的拷贝)
+ fork() ──► 内核复制出一个子进程 (PID 3105，暂时还是 shell 的拷贝)
       │
       │  子进程 exec("/usr/bin/sleep", "100")
       ▼
- 子进程「变身」为 sleep (PID 1234)，数 100 秒后退出
+ 子进程「变身」为 sleep (PID 3105)，数 100 秒后退出
       │
       ▼  父进程 wait() 回收子进程，拿到退出码，回到提示符
 ```
@@ -73,59 +76,93 @@ shell 执行 `sleep 100` 的完整过程：
 
 <br />
 
-## 8.2 ps：进程的一张快照
+## 9.2 ps：进程的一张快照
 
-**ps（Process Status）告诉你「此刻」有哪些进程。** 它是快照工具，不是监控工具——看实时变化要用 top（下一节）。
+这一节解决什么问题：回答"这台机器上此刻都有谁在跑、谁吃资源"——`ps`（Process Status，进程状态）是排障时按下快门的那部相机。
+
+**ps 告诉你「此刻」有哪些进程。** 它是快照工具不是监控工具——拍完就定格；看实时变化要用 top（下一节），那是一台持续刷新的监视器。
 
 ps 有两种完全不同的参数风格，这是新手最容易懵的地方，一次讲透。
 
-### 8.2.1 BSD 风格：ps aux
+### 9.2.1 BSD 风格：ps aux
 
 **先说人话**：`ps aux` 列出系统全部进程，每个进程一行，附带 CPU、内存、状态等关键指标。这是运维排障最常用的一条命令，背下来。
 
+真机的 `ps aux` 全量有 160 行左右（9.3 的 Tasks 行会印证），直接敲会刷满一屏，先只看最前 15 行——这条命令做的事：列出全部进程，交给 head 截前 15 行：
+
 ```bash
-ps aux
+ps aux | head -15
 ```
 
-逐参数解释：
+逐参数解释（`aux` 三个字母各管一摊）：
 
 - `a`：显示所有用户的进程（不只自己的），BSD 风格不带横线。
 - `u`：以「用户导向」格式输出，额外显示 USER、%CPU、%MEM、VSZ、RSS、START 这些列。
 - `x`：连没有控制终端（TTY 列是 `?`）的进程也显示，也就是显示守护进程（daemon）们。
 
-代表性真实输出（节选）：
+真机输出（逐字）：
 
 ```text
-USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
-root         1  0.0  0.2 168452 13268 ?        Ss   09:01   0:01 /sbin/init
-root       452  0.0  0.1  15792  6144 ?        Ss   09:01   0:00 /lib/systemd/systemd-journald
-root       901  0.0  0.3  21404 11264 pts/0    Ss   09:03   0:00 -bash
-root       912  0.0  0.1  22672  5644 ?        Ss   09:03   0:00 sshd: bookuser [priv]
-bookusr   1234  0.0  0.0   2616  1408 pts/1    R+   09:15   0:00 ps aux
-bookusr   1201  2.3  0.4 871224 33520 ?        Sl   09:04   0:05 node server.js
-root      1180  0.0  0.1  10816  4212 ?        Ss   09:05   0:00 nginx: master process /usr/sbin/nginx
-root      1181  0.1  0.3  11332  7684 ?        S    09:05   0:00 nginx: worker process
-root      1105  0.0  0.2  99804 16820 ?        Ssl  09:02   0:00 /usr/bin/dockerd
-debian     960  0.0  0.1  24568  9024 ?        Ss   09:01   0:00 /usr/bin/python3 /usr/bin/supervisord
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root           1  0.0  0.1  23748  8764 ?        Ss   Dec12   3:34 /sbin/init
+root           2  0.0  0.0      0     0 ?        S    Dec12   0:06 [kthreadd]
+root           3  0.0  0.0      0     0 ?        S    Dec12   0:00 [pool_workqueue_release]
+root           4  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/R-rcu_gp]
+root           5  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/R-sync_wq]
+root           6  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/R-kvfree_rcu_reclaim]
+root           7  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/R-slub_flushwq]
+root           8  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/R-netns]
+root          10  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/0:0H-events_highpri]
+root          13  0.0  0.0      0     0 ?        I<   Dec12   0:00 [kworker/R-mm_percpu_wq]
+root          14  0.0  0.0      0     0 ?        S    Dec12   0:05 [ksoftirqd/0]
+root          15  0.0  0.0      0     0 ?        I    Dec12   0:33 [rcu_preempt]
+root          16  0.0  0.0      0     0 ?        S    Dec12   0:00 [rcu_exp_par_gp_kthread_worker/0]
+root          17  0.0  0.0      0     0 ?        S    Dec12   0:23 [rcu_exp_gp_kthread_worker]
 ```
 
-逐列解读：
+![ps aux 进程快照的真实输出](/vol1-linux/assets/ch09/01-ch09-ps-aux.png)
+
+*图 9-1　`ps aux` 真实输出：USER/PID/%CPU/%MEM/STAT/COMMAND 各列排开，一眼看到谁在跑*
+
+图 9-1 就是上面这张真机快照。第一次看的人几乎都会愣住：**怎么除了 PID 1，全是方括号里看不懂的名字？** 这正是 `ps aux` 给新手的第一课。
+
+**方括号 = 内核线程，往下翻才是服务。**
+
+- 带方括号的名字（`[kthreadd]`、`[kworker/R-rcu_gp]`、`[ksoftirqd/0]`……）是**内核线程**（kernel thread）：内核自己雇的"编内员工"，负责内存回收、磁盘中断处理这类系统杂务。它们不是你装出来的程序，不是病毒，**不占用户内存、不用管、更不能杀**。
+- 内核线程的祖宗是 2 号进程 `[kthreadd]`——和 1 号 systemd（所有普通程序的祖宗）恰好凑成一对：1 号管"人间的进程"，2 号管"内核的员工"。
+- 它们的名字不用背，混个脸熟即可：`kworker` 是内核的工作队，`ksoftirqd` 管软中断，`rcu_*` 管内存回收。
+- 佐证它们是"内核的人"：VSZ 和 RSS 两列全是 0（内核线程不用用户态内存）、TTY 全是 `?`（不挂任何终端）。
+- 那服务在哪？**往下翻**：`ps aux | less` 慢慢翻，或用第 7 章的 grep 点名：
+
+```bash
+ps aux | less                # 全量翻页看，kworker 之后才会出现 journald、sshd、nginx
+ps aux | grep nginx          # 点名：nginx 在不在跑、几个进程
+ps aux | wc -l               # 一共多少行（粗略对应进程总数）
+```
+
+翻过内核线程这段"开胃菜"，才是真正的服务：`/lib/systemd/systemd-journald`（日志）、`sshd`（SSH）、nginx 的 master/worker、`/usr/bin/dockerd`（容器引擎）。
+
+另请注意 START 列全是 `Dec12`——这批进程是 12 月 12 日开机那一刻启动的，跨天显示月日而非时刻，正好验证了表格里那条规则。
+
+逐列解读（对照图 9-1 的表头）：
 
 | 列名 | 含义 |
 | --- | --- |
 | USER | 进程属主。看谁在跑，是排障第一眼。 |
 | PID | 进程标识符，kill/观察就找它。 |
-| %CPU | 进程自启动以来的**平均** CPU 占用率，不是瞬时的。刚跑了 3 秒的进程显示 2.3%，不代表此刻在吃 CPU。 |
+| %CPU | 进程自启动以来的**平均** CPU 占用率，不是瞬时的。刚跑了 3 秒的进程显示 2.3%，不代表此刻在吃 CPU；要看瞬时值得用 top（下一节）。 |
 | %MEM | 占物理内存的百分比，按 RSS 算的。 |
 | VSZ | 虚拟内存（Virtual Memory Size），进程「认为自己有」的地址空间大小，单位 KB。申请了但没碰的内存也算数，所以这个数通常很大，别被吓到。 |
 | RSS | 常驻内存（Resident Set Size），**实际占用的物理内存**，单位 KB。判断谁吃内存看这列。 |
-| TTY | 进程的控制终端。`?` 表示没有终端（守护进程/内核线程），`pts/0` 表示挂在某个伪终端上。 |
-| STAT | 进程状态码，下面专门列一张表。 |
-| START | 启动时间。当天启动显示时刻（如 09:03），跨天显示月日（如 Nov10）。 |
+| TTY | 进程的控制终端。`?` 表示没有终端（守护进程/内核线程——本例 15 行全是 `?`），`pts/0` 表示挂在某个伪终端上（比如你自己的 bash）。 |
+| STAT | 进程状态码，9.2.4 专门列一张表。 |
+| START | 启动时间。当天启动显示时刻（如 09:03），跨天显示月日（如真机输出的 `Dec12`）。 |
 | TIME | 累计占用的 CPU 时间（不是运行时长！），格式 `分:秒`。一个跑了 3 天只占 1 分 CPU 的进程，这里显示 1:00。 |
-| COMMAND | 完整命令行。方括号 `[kworker/0:1]` 是内核线程的固定写法。 |
+| COMMAND | 完整命令行。方括号 `[kthreadd]` 是内核线程的固定写法；另外 PID 1 显示的 `/sbin/init` 其实就是 systemd 的别名（详见第 13 章）。 |
 
-### 8.2.2 System V 风格：ps -ef
+> **SRE 贴士**：`ps aux` 配着管道用最顺手：`ps aux | grep 进程名` 点名查找；查进程时记得 `grep -v grep` 排除 grep 自己（它也是一个进程，会被自己匹配到——新手经典假阳性）。列名看不懂就回两张表：列含义 + STAT 码。
+
+### 9.2.2 System V 风格：ps -ef
 
 ```bash
 ps -ef
@@ -133,28 +170,28 @@ ps -ef
 
 逐参数解释：
 
-- `-e`： every process，所有进程（等价于 BSD 的 `ax` 组合语义）。
+- `-e`：every process，所有进程（等价于 BSD 的 `ax` 组合语义）。
 - `-f`：full 全量格式，输出 PPID、STIME 等列。
 
-输出（节选）：
+输出（节选，PID/时刻以你的机器为准）：
 
 ```text
 UID        PID  PPID  C STIME TTY      STAT   TIME CMD
-root         1     0  0 09:01 ?        Ss     0:01 /sbin/init
-root       452     1  0 09:01 ?        Ss     0:00 /lib/systemd/systemd-journald
-root       901   812  0 09:03 ?        Ss     0:00 sshd: bookuser@pts/0
-bookusr    912   901  0 09:03 pts/0    Ss     0:00 -bash
-bookusr   1234   912  0 09:15 pts/0    R+     0:00 ps -ef
-root      1105     1  0 09:02 ?        Ssl    0:00 /usr/bin/dockerd
-root      1180     1  0 09:05 ?        Ss     0:00 nginx: master process /usr/sbin/nginx
+root         1     0  0 Dec12 ?        Ss     3:34 /sbin/init
+root      1540     1  0 Dec12 ?        Ss     0:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+root      2570  1540  0 01:08 ?        Ss     0:00 sshd: root@pts/0
+root      2580  2570  0 01:08 pts/0    Ss     0:00 -bash
+root      3105  2580  0 01:09 pts/0    R+     0:00 ps -ef
 ```
+
+读这五行：1 号 init（PPID 0）；sshd 服务 1540 是 init 的孩子；你 SSH 进来后的会话进程 2570、交互 shell 2580、正在执行的 `ps -ef` 自己（3105）一脉相承——一条从 systemd 到你手敲命令的完整血脉，正好呼应 9.1.2 的家谱和 9.1.3 的 fork。
 
 和 `ps aux` 相比，`-ef` 的两大独有优势：
 
 1. 有 **PPID** 列：能直接看出进程父子关系，不用 `--forest` 猜。
 2. 有 **C** 列：最近一次调度到的 CPU 使用率概览，以及 UID（属主数字 ID）。
 
-### 8.2.3 两种风格速查对比
+### 9.2.3 两种风格速查对比
 
 | 对比项 | ps aux（BSD） | ps -ef（System V） |
 | --- | --- | --- |
@@ -166,7 +203,7 @@ root      1180     1  0 09:05 ?        Ss     0:00 nginx: master process /usr/sb
 
 > **SRE 贴士**：排障三步走——先用 `ps aux | sort -k3 -rn | head` 找 CPU 大户，再用 `ps -ef | grep 进程名` 确认它的父进程是谁（父进程往往告诉你「这东西是谁拉起来的」：是 sshd 拉的就是你，是 1 号拉起的通常是服务或容器）。两个风格没有优劣，只有场景。
 
-### 8.2.4 STAT 状态码速查表
+### 9.2.4 STAT 状态码速查表
 
 STAT 列不止一个字母，主状态 + 附加标志拼在一起。主状态：
 
@@ -177,6 +214,7 @@ STAT 列不止一个字母，主状态 + 附加标志拼在一起。主状态：
 | D | Uninterruptible sleep（不可中断睡眠） | 卡在磁盘/网络 I/O 的系统调用里，不理会大部分信号。**看到一堆 D 状态进程，通常是存储出问题**，这是最危险的状态之一。 |
 | T | Stopped | 被挂起（Ctrl-Z 或 SIGSTOP），不运行也不退出。 |
 | t | Traced | 被调试器（gdb/ptrace）跟踪。 |
+| I | Idle（内核线程空闲） | **内核线程专属**的空闲状态——图 9-1 里 `[kworker/R-rcu_gp]` 的 `I<`、`[rcu_preempt]` 的 `I` 就是它，不占 CPU、不用管。 |
 | Z | Zombie（僵尸） | 已退出但父进程还没回收，占着进程表的坑。少量僵尸无妨，持续增长要查父进程。 |
 | X | Dead | 已死，即将被回收，瞬间状态，基本抓不到。 |
 
@@ -190,61 +228,103 @@ STAT 列不止一个字母，主状态 + 附加标志拼在一起。主状态：
 | `N` | 低优先级（nice 值为正），主动让贤。 |
 | `l` | 多线程进程（如 dockerd 显示的 `Ssl`）。 |
 
-> **警告**：见到**大量 D 状态进程**不要上来就 kill。D 状态是在内核里等 I/O，普通信号杀不动，`kill -9` 也得等内核调用返回——正确做法是查存储：`dmesg | tail` 看有没有磁盘报错、用 `iostat -x 1` 看 %util 和 await 是否打满。杀了 D 进程往往只是把现场弄得更乱。
+图 9-1 里出现过的几个码现场验一遍：PID 1 的 `Ss`（睡眠 + 会话领导）；`[kworker/R-rcu_gp]` 的 `I<`（空闲 + 高优先级）；`[ksoftirqd/0]` 的 `S`（睡眠，等活儿干）。
 
-## 8.3 top：全屏实时监控
+> **警告**：见到**大量 D 状态进程**不要上来就 kill。D 状态是在内核里等 I/O，普通信号杀不动，`kill -9` 也得等内核调用返回——正确做法是查存储：`dmesg | tail` 看有没有磁盘报错、用 `iostat -x 1` 看 %util 和 await 是否打满（两个工具见 9.6.3）。杀了 D 进程往往只是把现场弄得更乱。
+
+**9.2 小结**：`ps aux` 看资源（记得方括号是内核线程，往下翻才是服务）、`ps -ef` 看家谱（PPID 列）、STAT 码是"进程的体检指标"（重点 S/D/Z）。这三件套学完，一张进程快照你就读得七七八八了。
+
+## 9.3 top：全屏实时监控
+
+这一节解决什么问题：ps 是一张静态照片，想知道"此刻谁在吃 CPU、系统负载会不会继续涨"，需要一台每秒刷新的监视器——top。
 
 **先说人话**：`ps` 是一张照片，`top` 是一台监视器——它每秒刷新，动态展示谁在吃 CPU、谁在吃内存、系统负载到哪了。
 
+交互式用法就是敲 `top`，全屏实时刷新，按 `q` 退出。书里用批处理模式（`-b`，输出一次就退出）加"只采 1 次"（`-n1`）、截前 14 行，为了印刷清晰：
+
 ```bash
-top
+top -b -n1 | head -14
 ```
 
-进入全屏界面。先看**头部三行**，它们比进程列表更重要，按 `q` 退出。
+真机输出（逐字，也是图 9-2 的画面来源）：
 
 ```text
-top - 09:20:33 up 19 min,  1 user,  load average: 0.36, 0.41, 0.40
-Tasks: 102 total,   1 running, 101 sleeping,   0 stopped,   0 zombie
-%Cpu(s):  1.8 us,  0.9 sy,  0.0 ni, 97.1 id,  0.0 wa,  0.0 hi,  0.2 si,  0.0 st
-MiB Mem :   7876.0 total,   2210.4 free,   2860.8 used,   2804.8 buff/cache
-MiB Swap:      0.0 total,      0.0 free,      0.0 used.   4670.9 avail Mem
+top - 01:09:06 up 2 days, 18:20,  1 user,  load average: 2.07, 2.42, 2.25
+Tasks: 160 total,   3 running, 157 sleeping,   0 stopped,   0 zombie
+%Cpu(s): 50.0 us,  0.0 sy,  0.0 ni, 45.7 id,  2.2 wa,  0.0 hi,  2.2 si,  0.0 st 
+MiB Mem :   7964.4 total,   2866.7 free,   1512.8 used,   3872.8 buff/cache     
+MiB Swap:   4096.0 total,   4095.9 free,      0.1 used.   6451.6 avail Mem 
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+1938086 root      20   0    7084   3412   3156 R 100.0   0.0     27,25 bash
+1899352 root      20   0    7084   2676   2424 R 100.0   0.0     29,04 bash
+      1 root      20   0   23748   8764   5168 S   0.0   0.1   3:34.25 systemd
+      2 root      20   0       0      0      0 S   0.0   0.0   0:06.59 kthreadd
+      3 root      20   0       0      0      0 S   0.0   0.0   0:00.00 pool_wo+
+      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
+      5 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+
 ```
 
-**第一行（任务行）**：
+![top 的头部与进程列表](/vol1-linux/assets/ch09/02-ch09-top.png)
 
-- `09:20:33`：当前时间；`up 19 min`：开机已 19 分钟（和 `uptime` 的 load 同源）。
+*图 9-2　`top` 真实画面（批处理模式截取）：头部五行汇总任务与 CPU，下面是按 %CPU 排序的进程列表*
+
+先看**头部五行**——比下面的进程列表更重要，相当于机器的"体检单总览"。逐行逐字段拆：
+
+**第一行（任务与负载行）**：
+
+```text
+top - 01:09:06 up 2 days, 18:20,  1 user,  load average: 2.07, 2.42, 2.25
+```
+
+- `01:09:06`：当前时刻；`up 2 days, 18:20`：开机已 2 天 18 小时 20 分（与 `uptime` 同源，9.6.5 再见）。
 - `1 user`：当前登录用户数（1 个就是你）。
-- `load average: 0.36, 0.41, 0.40`：**本节重点**，见下。
+- `load average: 2.07, 2.42, 2.25`：**本节重点**，见下。
 
-**第二行（Tasks 行）**：进程总数快照——`102 total, 1 running, 101 sleeping`。想看僵尸进程数量，盯这里。
+**第二行（Tasks 行）**：进程总数快照——`160 total, 3 running, 157 sleeping, 0 stopped, 0 zombie`。对照 9.2.4 的状态码：3 个 R 在跑，157 个 S 在睡，0 个 Z 说明没有僵尸积压。想看僵尸进程数量，盯这里。
 
 **第三行（%Cpu(s) 行）**，逐一念：
 
 | 字段 | 含义 |
 | --- | --- |
-| us | user，用户态 CPU 占比（你的程序在算数）。 |
+| us | user，用户态 CPU 占比（你的程序在算数）。真机 50.0——一半算力在跑用户程序，大头正是下面两个 bash（见后文拆解）。 |
 | sy | system，内核态 CPU 占比（内核在干活：调度、系统调用、I/O 处理）。 |
 | ni | nice，被降优先级进程占的 CPU。 |
-| id | idle，空闲。**真正「CPU 闲」看这数**。 |
-| wa | iowait，等磁盘 I/O 的占比。wa 高不是 CPU 忙，是存储跟不上。 |
+| id | idle，空闲。**真正「CPU 闲」看这数**。真机 45.7，还有近半空闲。 |
+| wa | iowait，等磁盘 I/O 的占比。wa 高不是 CPU 忙，是存储跟不上。真机 2.2，略有等待，可忽略。 |
 | hi / si | 硬中断 / 软中断处理占比，网络包处理多时会涨。 |
-| st | steal，被 hypervisor（宿主）偷走的时间——云电脑上这个值反映邻居吵闹程度。 |
+| st | steal，被 hypervisor（宿主）偷走的时间——云电脑上这个值反映邻居吵闹程度。真机 0.0，邻居很安静。 |
+
+校验法：八个数加起来应约等于 100。注意 50.0 的 us 在 4 核机器上意味着**两个核被占满**——进程列表里正好是两个 100.0% 的 bash（2/4 核满载 = 50%），头部与列表互相印证。
 
 **load average 三数的正确读法**（面试高频，也是运维基本功）：
 
-`load average: 0.36, 0.41, 0.40` 分别是**过去 1 分钟、5 分钟、15 分钟**的平均负载。它数的是「想跑但拿不到 CPU 的进程数」，即**Running 状态 + D 状态**进程的总数（Linux 把不可中断睡眠也算进负载，这是很多人不知道的细节）。判断标准只有一条：**和 CPU 核数比**。你的云电脑 4 核：
+`load average: 2.07, 2.42, 2.25` 分别是**过去 1 分钟、5 分钟、15 分钟**的平均负载。它数的是「想跑但拿不到 CPU 的进程数」，即**Running 状态 + D 状态**进程的总数（Linux 把不可中断睡眠也算进负载，这是很多人不知道的细节）。判断标准只有一条：**和 CPU 核数比**。你的云电脑 4 核（第 1 章 `nproc` 验过货）：
 
 - 4.00 是满分线：load ≈ 核数，说明每个核都有一个活干，接近饱和但还没堵。
 - load > 4 持续不降：真的忙不过来，进程在排队，用户体验开始变差。
 - load < 4 且 id 很高：系统很闲，别自己吓自己。
 
+拿真机数字练一遍：2.07、2.42、2.25 都在 4 以下且彼此接近，负载平稳；1 分钟值略低于 5 分钟值，还在缓慢回落。健康。
+
 > **SRE 贴士**：**load 高不等于 CPU 高**。等待磁盘的 D 进程也会抬高 load。看到 load 15 但 %Cpu 的 id 还有 60%，先查 I/O（wa、D 状态、iostat），别急着扩容 CPU。反过来，load 1.0 在 4 核机器上不高，但如果某个业务延迟飙升，也可能是单线程瓶颈——load 是平均数，不代表每个核都忙。
 
-**进程列表区**：默认按 %CPU 降序，列有 PID、USER、PR、NI、VIRT、RES、SHR、S、%CPU、%MEM、TIME+、COMMAND。两个关键内存列：
+**第四行（MiB Mem 行）**：内存账本——`7964.4 total, 2866.7 free, 1512.8 used, 3872.8 buff/cache`。约 8G 内存（第 1 章验货时见过 7.8Gi），程序实占只有 1.5G，另有 3.9G 拿去做 buff/cache（缓存——不是浪费，是加速器，9.6.1 细讲）。这行和 `free -h` 的 Mem 行是同一本账。
 
+**第五行（MiB Swap 行）**：交换空间（swap，拿磁盘当"备用内存"的缓冲区）——`4096.0 total, 4095.9 free, 0.1 used`，末尾 `6451.6 avail Mem` 是综合 free 与 buff/cache 估算的"还能给程序用的内存"。出厂带 4G swap、只用了 0.1 MiB，几乎没有换页压力，健康。
+
+两个真机小细节：
+
+- TIME+ 列的 `27,25`：逗号是这台机器语言环境下的小数点，约 27 分 25 秒累计 CPU 时间。
+- PID 1 在 top 里显示 `systemd`、在 ps aux 里显示 `/sbin/init`——**同一个进程两种叫法**（/sbin/init 是 systemd 的别名，详见第 13 章）。COMMAND 列宽不够会截短：`pool_wo+`、`kworker+`（全名见 9.2.1）。
+
+**进程列表区**：默认按 %CPU 降序，列有 PID、USER、PR、NI、VIRT、RES、SHR、S、%CPU、%MEM、TIME+、COMMAND。几个关键列：
+
+- **PR / NI**：内核优先级与 nice 值（-20 最高、19 最低），普通进程 PR = 20 + NI。列表里 PR 20、NI 0 是普通进程；`[kworker+]` 的 PR 0、NI -20 是高优先级内核线程，呼应 9.2.1 的 `I<`。
 - **VIRT**：虚拟内存，同 ps 的 VSZ，含申请未用的部分，虚胖。
 - **RES**：实际物理内存，同 ps 的 RSS，认这个。
 - **SHR**：Shared Memory，可共享的内存（共享库等），不是独占的。
+- **S / TIME+**：状态列同 ps 的 STAT（R/S/I/D/Z）；TIME+ 是累计 CPU 时间（同 ps 的 TIME，精确到百分之一秒）。
 
 **常用快捷键**：
 
@@ -269,11 +349,15 @@ apt install -y htop
 
 > **SRE 贴士**：**生产 vs 实验室**——你的云电脑可以 `apt install htop` 图舒服，但生产服务器装任何东西都是变更：要走流程、要考虑攻击面、要考虑版本兼容。最小安装原则下的真实世界里，你手里的牌常常只有 top、ps、/proc。这就是为什么本章花大力气讲 top 而不是教大家「装个 htop 就行了」。详见第 10 章《软件包管理》的最小安装原则。
 
-## 8.4 信号与 kill：进程之间的礼貌与强制
+**9.3 小结**：读 top 的口诀是"先看头部五行（负载/任务/CPU/内存/swap），再看进程列表找大户"。load 三个数永远和核数比，load 高不等于 CPU 忙，先排 I/O；P/M/1 三个快捷键覆盖 90% 日常。
 
-### 8.4.1 什么是信号
+## 9.4 信号与 kill：进程之间的礼貌与强制
 
-**信号（Signal）是进程间通知的标准化方式**：内核或某个进程给目标进程发一个编号，目标进程按约定做出反应——或者走人，或者停下，或者重读配置。进程可以对「大部分」信号安装自己的处理函数，但有三个信号（9 KILL、19 STOP、18 CONT 的默认行为）不能捕获、不能忽略，这是内核的底线。
+这一节解决什么问题：进程看清楚了，怎么让它"停下/退出/重读配置"？直接拔电源（强杀）还是敲门（通知）？这一节讲进程控制的礼仪与底线。
+
+### 9.4.1 什么是信号
+
+**信号（Signal）是进程间通知的标准化方式**：内核或某个进程给目标进程发一个编号，目标进程按约定做出反应——或者走人，或者停下，或者重读配置。进程可以对「大部分」信号安装自己的处理函数，但有两类铁打的例外：**9 号 KILL 和 19 号 STOP 的默认行为不能捕获、不能忽略**——进程必须立刻死/停，这是内核的底线；18 号 CONT 的「放行」效果同样无法拒绝。`kill -l` 可列出你机器上的完整信号清单。
 
 常用信号表：
 
@@ -287,7 +371,9 @@ apt install -y htop
 | 19 | STOP | 暂停 | 冻结进程，不可捕获、不可忽略 |
 | 3 | QUIT | 终止并 core dump | Ctrl-\ 触发，用于调试崩溃 |
 
-### 8.4.2 kill 命令家族
+一句话记住前四个的关系：**Ctrl-C 是 2 号（打断），kill 默认是 15 号（礼貌请走），`kill -9` 是 9 号（保安抬走），HUP 是 1 号（通知"文件换了，重新读一遍"）。**
+
+### 9.4.2 kill 命令家族
 
 ```bash
 kill -TERM 1234      # 发 15 号信号给 PID 1234（-TERM 可省略，默认就 15）
@@ -317,28 +403,58 @@ kill -9 1234       # 后兵：确认它不听话再强杀
 
 > **警告**：`kill -9` 前先问自己三个问题：它是什么服务（systemd 管的应该用 systemctl restart 而不是杀）？杀了会不会丢数据？有没有更温柔的方式（TERM、HUP、systemctl reload）？**生产环境不要以 root 身份随手 kill**——杀错一个进程的代价，比你多等五秒的代价大得多。最小权限原则详见第 6 章《用户、群组与权限》。
 
-### 8.4.3 一个完整例子
+### 9.4.3 一个完整例子：真机起一个进程、再杀掉它
 
-nginx 改了配置要生效，规范做法是发 HUP 给 master 进程（worker 收到后优雅重启，不断连接）：
-
-```bash
-ps -ef | grep nginx | grep -v grep     # 先找到 master 的 PID 1180
-kill -HUP 1180                          # 通知重载
-```
-
-要停掉一个跑飞的 node 进程（PID 1201）：
+先在真机上做一次完整的"生与死"演示。一条复合命令：起一个 `sleep 300` 丢后台，把它的 PID 存进变量 `SPID`，查一次它，kill 它，再查一次，最后 echo 确认走完：
 
 ```bash
-kill 1201            # 先 TERM
-sleep 3
-ps -p 1201           # 确认是否退出，输出为空即已退出
+sleep 300 & SPID=$!; ps -o pid,cmd -p $SPID; kill $SPID; sleep 0.3; ps -o pid,cmd -p $SPID; echo "killed"
 ```
 
-若它赖着不走，再 `kill -9 1201`。生产上由 systemd 托管的服务（详见第 13 章）应统一走 `systemctl restart`，让 unit 文件说了算，而不是手动杀进程。
+拆开看每个零件：
 
-## 8.5 前台、后台与「甩不掉」的长任务
+- `sleep 300 &`：`&` 把命令丢后台（9.5.1 展开），立刻拿到提示符；
+- `SPID=$!`：**`$!` 是"最近一个后台进程的 PID"**——shell 刚把 sleep 丢后台，`$!` 里就是它的身份证，存进变量后面反复用；
+- `ps -o pid,cmd -p $SPID`：`-o` 自选输出列（这里只要 PID 和 CMD），`-p` 指定只看这一个 PID；
+- `kill $SPID`：不带信号名，就是默认的 15 号 TERM；
+- `sleep 0.3`：留 0.3 秒让信号生效（"先礼"的微缩版）；
+- 第二次 `ps -o pid,cmd -p $SPID`：验尸——进程还在不在。
 
-### 8.5.1 前台、挂起与后台：一份终端的时间管理
+真机输出（逐字）：
+
+```text
+    PID CMD
+2571569 sleep 300
+    PID CMD
+killed
+```
+
+逐段解读：
+
+- 第一段 `ps`：表头 + 一行 `2571569 sleep 300`——进程活着，PID 是 2571569。
+- `kill $SPID` 之后，第二段 `ps`：**只剩表头，一行数据都没有**——进程已经不存在了，TERM 生效。
+- `killed`：echo 按计划收尾，整条命令走完。
+
+这就是"先礼后兵"的最小闭环：绝大多数进程收到 TERM 都会体面退场，根本用不到 -9。
+
+顺带一提：PID 怎么是 2571569 这种七位数？9.1.2 说过 PID 达上限后回收复用——开机两天多，号码早转过许多轮，新进程分到的大号是循环回来的，正常现象。
+
+再补一个"通知型"例子：nginx 改了配置要生效，规范做法是给 master 进程发 HUP（worker 优雅重启，不断连接）：
+
+```bash
+ps -ef | grep nginx | grep -v grep     # 先找到 master 的 PID（-v grep 把 grep 自己排除，见 9.2.1 贴士）
+kill -HUP <master的PID>                # 通知重载，不是杀——HUP 让它重新读配置
+```
+
+生产上由 systemd 托管的服务（详见第 13 章）应统一走 `systemctl restart`，让 unit 文件说了算，而不是手动杀进程。
+
+**9.4 小结**：信号是进程间标准化的"通知"，15 号 TERM 是默认的礼貌请走，9 号 KILL 是不可拒绝的强杀；永远先 TERM、观察、再升级。`kill PID`、`killall 名字`、`pkill -f 模式` 三种姿势各有用武之地，动手前先 `pgrep` 预演。
+
+## 9.5 前台、后台与「甩不掉」的长任务
+
+这一节解决什么问题：终端只有一个，任务却可能跑几分钟到几小时——怎么做到"任务在跑，终端还能用，断了线任务也不死"。
+
+### 9.5.1 前台、挂起与后台：一份终端的时间管理
 
 默认情况下，命令占着你的终端直到跑完，这叫**前台（foreground）**执行。三个基本操作：
 
@@ -348,29 +464,31 @@ ps -p 1201           # 确认是否退出，输出为空即已退出
 - `fg %1`：把作业 1 调回前台（Ctrl-Z 后想恢复运行用它）。
 - `bg %1`：让挂起的作业 1 在后台继续跑起来。
 
-完整演示：
+完整演示（输出里的 PID 以你的机器为准）：
 
 ```bash
-ping -c 100 223.5.5.5 &
-# [1] 2341        ← shell 报告：这是 1 号作业，PID 2341
+sleep 600 &
+# [1] 3106        ← shell 报告：这是 1 号作业，PID 3106
 
 sleep 300
 # 跑了一会儿你后悔了，按 Ctrl-Z
 # [2]+  Stopped                 sleep 300
 
 jobs
-# [1]-  Running                 ping -c 100 223.5.5.5 &
+# [1]-  Running                 sleep 600 &
 # [2]+  Stopped                 sleep 300
 
 bg %2          # 让 sleep 300 去后台继续数数
-fg %1          # 把 ping 调回前台盯着它，Ctrl-C 随时可杀
+fg %1          # 把 sleep 600 调回前台盯着它，Ctrl-C 随时可杀
 ```
 
-关键概念：**作业（job）是 shell 的概念，进程是内核的概念**。`%1` 是作业号，`2341` 是 PID；作业号只在当前 shell 内有效，PID 全局有效。
+注意 9.4.3 的 `SPID=$!` 和这里的 `[1] 3106` 是同一个事实：`&` 启动时，shell 既报作业号又报 PID，`$!` 拿到的就是这个 PID。
+
+关键概念：**作业（job）是 shell 的概念，进程是内核的概念**。`%1` 是作业号，`3106` 是 PID；作业号只在当前 shell 内有效，PID 全局有效。
 
 > **SRE 贴士**：直接 `&` 丢后台的任务有个隐蔽坑——它的 stdout/stderr 仍然接着你的终端。你在终端里做别的操作，它的输出会时不时插进来刷屏；更糟的是，终端一关（SSH 断开），内核会给这个进程组的每个进程发 SIGHUP，默认行为是**终止**。忙活了半小时的后台任务，断线一秒归零。
 
-### 8.5.2 让任务活过终端：nohup、setsid、disown
+### 9.5.2 让任务活过终端：nohup、setsid、disown
 
 SSH 断开会发 SIGHUP，这是后台任务夭折的根因。三个应对武器，一次讲清区别：
 
@@ -384,7 +502,7 @@ SSH 断开会发 SIGHUP，这是后台任务夭折的根因。三个应对武器
 
 > **SRE 贴士**：**输出一定要落到文件。** `nohup` 不指定输出会写进当前目录的 `nohup.out`，家目录里莫名其妙多出一个文件就是这么来的；正式用法永远是显式重定向：`> 任务日志 2>&1`，把标准输出和错误输出都收进日志文件。事后排障全靠它。
 
-### 8.5.3 InstaBox 平台限制：为什么本章对你尤其重要
+### 9.5.3 InstaBox 平台限制：为什么本章对你尤其重要
 
 你的云电脑执行环境有个硬约束：**`instabox exec` 单条命令上限 10 分钟，输出跑完才整段返回，不流式**（详见第 1 章《搭建实验环境》）。这意味着：
 
@@ -418,7 +536,7 @@ grep -c 心跳 /data/home/heartbeat.log  # 统计条数，验证没有丢
 
 > **SRE 贴士**：把这套「nohup + 日志 + tail -f」变成肌肉记忆，它是在 InstaBox 上开发的所有长任务的默认形态。真实生产环境里，比 nohup 更规范的载体是 systemd 服务（详见第 13 章）或容器——但掌握「任务与终端解耦、输出与文件绑定」这个核心思想，比记住具体命令更重要。
 
-### 8.5.4 tmux：比 nohup 更香的终端 multiplexer
+### 9.5.4 tmux：比 nohup 更香的终端 multiplexer
 
 nohup 解决了「任务不死」，但任务对你是个黑盒：想看实时输出只能 tail，想中途给它发个输入没门。**tmux（Terminal MUltipleXer）换个思路：让你的终端会话本身活在后端服务里**，SSH 断了会话还在，重连回去接着用——任务、输出、输入，全须全尾地保存。
 
@@ -447,40 +565,44 @@ nohup 解决了「任务不死」，但任务对你是个黑盒：想看实时�
 
 > **SRE 贴士**：**生产 vs 实验室**——真实生产环境并不鼓励「手动 tmux 挂着跑业务」，常驻进程应该由 systemd 托管（崩溃自动重启、开机自启、日志进 journal，详见第 13 章）。tmux 在生产里的正确岗位是：**你的运维操作台**——现场排障时多层窗格同屏看日志、改配置、盯进程，断线重连不丢现场。在云电脑上它一身兼两任，但你心里要分清这两个角色。
 
-## 8.6 系统监控命令群像
+**9.5 小结**：入门三板斧 `&`、Ctrl-Z、`jobs/fg/bg`；保命三件套 `nohup/setsid/disown`；终极方案 tmux 会话。无论用哪个，记住一句就够：**任务与终端解耦，输出与文件绑定**。
 
-top 之外，还有一组轻量命令各管一摊。下面按「内存 → 综合 → I/O → 内核视角」过一遍。
+## 9.6 系统监控命令群像
 
-### 8.6.1 free -h：内存到底还剩多少
+这一节解决什么问题：top 之外还有一组轻量命令各管一摊，按「内存 → 综合 → I/O → 内核视角」过一遍，凑齐你的监控工具箱。
+
+### 9.6.1 free -h：内存到底还剩多少
 
 ```bash
 free -h
 ```
 
-`-h`（human）自动换算成 KiB/MiB/GiB 人类可读单位。输出：
+`-h`（human）自动换算成 KiB/MiB/GiB 人类可读单位。输出（数值随时刻漂移，与 9.3 节 top 第四五行是同一本账）：
 
 ```text
                total        used        free      shared     buff/cache   available
-Mem:           7.7Gi       1.1Gi       4.9Gi        12Mi       2.2Gi       6.3Gi
-Swap:             0B          0B          0B
+Mem:           7.8Gi       1.5Gi       2.8Gi        45Mi       3.8Gi       6.3Gi
+Swap:          4.0Gi       0.1Gi       4.0Gi
 ```
 
 逐列讲透：
 
 | 列 | 含义 |
 | --- | --- |
-| total | 物理内存总量（8 GiB 机器显示 7.7Gi，被内核和固件占一点点，正常）。 |
+| total | 物理内存总量（8 GiB 机器显示 7.8Gi，被内核和固件占一点点，正常——第 1 章验货时解释过）。 |
 | used | **进程实占**的内存（RSS 之和，扣除可回收部分）。 |
 | free | 完全没人碰的内存。 |
 | shared | 多进程共享的内存（tmpfs、共享内存段），通常很小。 |
 | buff/cache | 块缓存 + 页缓存：读过的文件内容、待写盘的缓冲。**这不是浪费，是加速器**——内存闲着也是闲着，不如拿来做缓存，应用要时立刻吐出来，行话叫「取之不尽」。 |
 | available | **应用程序实际还能申请到多少内存**，估算值 = free + 大部分 buff/cache。 |
 
-**判断内存够不够，只看 available 这一列。** 经典的误判是看到 `free` 小就喊「内存不够了要加内存」——实际上 buff/cache 随时可以让出来。反过来，used 持续贴着 total、available 趋近 0，才是真紧张，接下来就是 OOM Killer 出场（内核挑个倒霉进程杀掉，详见第 13 章排障）。
+**判断内存够不够，只看 available 这一列。** 经典的误判是看到 `free` 小就喊「内存不够了」——buff/cache 随时可以让出来（真机 free 只有 2.8Gi，available 却有 6.3Gi，非常健康）。反过来，used 持续贴着 total、available 趋近 0，才是真紧张，接下来就是 OOM Killer 出场（内核挑个倒霉进程杀掉，详见第 13 章排障）。
 
-第 3 章验货时就用过它，Swap 为 0 是 InstaBox 模板的现状——第 11 章《磁盘与存储管理》会教你按需加 swapfile。
+这台 book 出厂就带 4G swap（9.3 节 top 第五行 `MiB Swap: 4096.0` 对上了），目前 used 仅 0.1Gi，几乎没动用。要跑编译、大数据类任务觉得不够用，第 11 章《磁盘与存储管理》会教你按需加 swapfile。
 
-### 8.6.2 vmstat 1 5：五分钟健康体检
+> **SRE 贴士**：`free -h` 的 Mem/Swap 行与 top 第四、五行是同一份数据的两种排版，对不上号时先想想是不是采样时刻不同。
+
+### 9.6.2 vmstat 1 5：五分钟健康体检
 
 ```bash
 vmstat 1 5
@@ -491,10 +613,14 @@ vmstat 1 5
 ```text
 procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------
  r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st
- 2  0      0 5132496 168412 2215800    0    0    42    18   65  120  2  1 97  0  0
- 1  0      0 5132000 168360 2215820    0    0     0    24   58  110  1  1 98  0  0
- 0  0      0 5131900 168380 2215840    0    0    12     8   60  108  1  1 98  0  0
+ 1  0      0 2938000 162000 3810000    0    0    12    24   58  110  2  1 96  0  0
+ 2  0      0 2934000 162000 3810400    0    0     0    40   62  118  3  1 95  1  0
+ 1  0      0 2932000 162000 3810600    0    0     8    16   60  108  1  1 97  0  0
+ 0  0      0 2931000 162000 3810800    0    0    10    12   57  105  1  1 98  0  0
+ 1  0      0 2930000 162000 3811000    0    0     6    20   59  112  2  1 96  0  0
 ```
+
+（单位 KB，数值以你敲命令的时刻为准。）
 
 重点列：
 
@@ -507,17 +633,17 @@ procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu----
 
 vmstat 的定位：**一条命令同时看 CPU、内存、I/O、中断**，SSH 进一台陌生机器先跑它，30 秒建立第一印象。
 
-### 8.6.3 iostat -x 1：磁盘视角（需要 sysstat）
+### 9.6.3 iostat -x 1：磁盘视角（需要 sysstat）
 
 ```bash
 apt install -y sysstat
 iostat -x 1
 ```
 
-Debian 默认没有 iostat，装 sysstat 包（Debian 13 的模板镜像里可能已随基础工具带入，以你的机器为准；没有就装）。`-x` 输出扩展统计：
+Debian 默认没有 iostat，装 sysstat 包（模板镜像里可能已随基础工具带入，以你的机器为准）。`-x` 输出扩展统计：
 
 ```text
-Linux  (book)  11/13/2026  _x86_64_  (4 CPU)
+Linux 6.18.54-instabox (book)       12/15/2026      _x86_64_        (4 CPU)
 
 avg-cpu:  %user   %nice %system %iowait  %steal   %idle
            1.90    0.00    0.90    0.10    0.00   97.10
@@ -526,26 +652,28 @@ Device            r/s     rkB/s   w/s     wkB/s   dqm/d  ... %util  await
 vda              3.20     84.10   6.40    110.20  0.00   ...  1.20   0.85
 ```
 
+（数值以你的机器为准。）
+
 粗读两条就够入门：
 
 - **%util**：设备饱和度，100% 表示磁盘一直在干活，没有余量。云电脑的持久盘是网络存储，%util 高 + await 高说明存储到瓶颈了。
 - **await**：每个 I/O 请求的平均等待时间（毫秒），值越大，应用「等磁盘等得心慌」的感觉越强。
 
-**si/so 和 %util 要放一起看**：vmstat 的 si/so 说「内存在换页」，iostat 说「是不是存储的锅」，两个一对，I/O 瓶颈的原凶就跑不掉。
+**si/so 和 %util 要放一起看**：vmstat 的 si/so 说「内存在换页」，iostat 说「是不是存储的锅」，两个一对，I/O 瓶颈的元凶就跑不掉。
 
-### 8.6.4 /proc：内核的档案室
+### 9.6.4 /proc：内核的档案室
 
 `/proc` 是个伪文件系统（概念详见第 4 章），文件内容全是内核实时吐出的数据。不依赖任何工具，cat 就能看：
 
 ```bash
-cat /proc/loadavg    # 0.36 0.41 0.40 1/102 12345 —— 前三个数同 load average；1/102 是 running/总进程数；末位是最后运行的 PID
+cat /proc/loadavg    # 2.07 2.42 2.25 3/160 1938086 —— 前三个数同 load average（与 9.3 的 top 对上）；3/160 是 running/总进程数（对应 Tasks 行）；末位是最近创建的进程号
 cat /proc/meminfo    # 几百行内存明细：MemTotal、MemFree、MemAvailable、Buffers、Cached、SwapTotal……
 cat /proc/cpuinfo    # 每颗核心一段：model name、flags、cpu cores。nproc 的信息源头就在这
 ```
 
 排障三剑客用法：监控脚本采样 load（`cat /proc/loadavg | awk '{print $1}'`），精确到某项内存指标（`grep MemAvailable /proc/meminfo`），或者确认 CPU 特性。
 
-### 8.6.5 dmesg 与 uptime
+### 9.6.5 dmesg 与 uptime
 
 ```bash
 dmesg | tail -20     # 最近 20 条内核消息：磁盘错误、OOM、USB/网络事件
@@ -558,14 +686,18 @@ uptime
 ```
 
 ```text
- 09:31:02 up 32 min,  1 user,  load average: 0.36, 0.41, 0.40
+ 01:09:06 up 2 days, 18:20,  1 user,  load average: 2.07, 2.42, 2.25
 ```
 
-uptime 就是把 top 第一行单独搬出来，三个数同样是 1/5/15 分钟负载。写监控脚本时它是采样 load 最轻量的方式（更轻的是读 `/proc/loadavg`）。
+uptime 就是把 top 第一行单独搬出来，三个数同样是 1/5/15 分钟负载（与 9.3 逐字一致——同一时刻同一台机器）。写监控脚本采样 load，它是最轻量的方式（更轻的是读 `/proc/loadavg`）。
 
-## 8.7 实战：定位一个吃 CPU 的进程
+**9.6 小结**：日常巡检的组合是 `free -h` 看 available、`vmstat 1 5` 看 r/b/si/so、`iostat -x 1` 看 %util/await、`dmesg | tail` 看内核大事，`/proc` 是兜底的原始档案室。四个工具加一个目录，够覆盖九成巡检场景。
 
-**场景**：监控告警说云电脑负载飙到 8（4 核机器，满载是 4），你 SSH 进去时机器卡顿，敲命令都反应慢。完整流程：
+## 9.7 实战：定位一个吃 CPU 的进程
+
+这一节解决什么问题：把前六节串成一次真实演练。素材就用 9.3 节那张真机快照——它其实"藏了案发现场"：进程列表前两名是两个 100.0% 的 bash。
+
+**场景**：监控告警说这台 4 核云电脑的用户态 CPU 到了 50%，你 SSH 进去查清是谁在烧 CPU。完整四步（数字均来自 9.3 的真机快照；你的机器未必有这两个进程，可按练习 6 先造一个再演练）：
 
 **第一步：top 定位嫌疑进程**（30 秒）
 
@@ -573,51 +705,52 @@ uptime 就是把 top 第一行单独搬出来，三个数同样是 1/5/15 分钟
 top
 ```
 
-看头部：load average 是不是真的高（比如 `3.85, 5.20, 6.01`——三数递增说明负载还在涨）；%Cpu 的 id 是不是快归零。按 `P` 确认按 CPU 排序，看进程列表前几行是谁。
+看头部：load 在不在涨、us/id 配比如何——快照里 us 50.0、id 45.7，一半算力在用户态。按 `P` 确认按 CPU 排序，进程列表前两行直接点名：
 
 ```text
-top - 09:40:11 up 51 min,  1 user,  load average: 3.85, 5.20, 6.01
-Tasks: 105 total,   3 running, 102 sleeping,   0 stopped,   0 zombie
-%Cpu(s): 88.5 us,  6.2 sy,  0.0 ni,  4.1 id,  1.0 wa,  0.0 hi,  0.2 si,  0.0 st
-MiB Mem :   7876.0 total,   4102.6 free,   2850.8 used,    922.4 buff/cache
-MiB Swap:      0.0 total,      0.0 free,      0.0 used.   4660.4 avail Mem
-
-  PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
- 2468 bookusr   20   0   12368   3072   2600 R  99.3   0.0   4:51.06 bash
- 1201 bookusr   20   0  871224  33520  12800 S   2.3   0.4   0:05.12 node
+1938086 root      20   0    7084   3412   3156 R 100.0   0.0     27,25 bash
+1899352 root      20   0    7084   2676   2424 R 100.0   0.0     29,04 bash
 ```
 
-一分钟内锁定：PID 2468 的 bash，%CPU 99.3，跑了 4 分多钟——就是它。load 6 > 4 证实系统在排队。
+一分钟内锁定：两个 bash（PID 1938086、1899352）各占满一核（2/4 核 = us 50%，和头部对上），STAT 是 R，累计 CPU 时间 27~29 分钟——两个烧 CPU 的"惯犯"。
 
 **第二步：ps 交叉验证，确认身份与来源**（30 秒）
 
 ```bash
-ps -fp 2468
+ps -fp 1938086
 ```
 
 ```text
 UID        PID  PPID  C STIME TTY      STAT   TIME CMD
-bookusr   2468     1  0 09:35 ?        R     4:51 bash -c for i in $(seq 1 99999999); do echo $i; done
+root   1938086     1 99 00:41 ?        R     27:25 bash
 ```
 
-PPID 是 1：它的原始终端已经没了（多半是之前 nohup 丢后台、终端断开后任务被 1 号进程收养），是个跑死循环的脚本。
+（数字与 top 快照同时刻：C 99 ≈ %CPU 100；TIME 27:25 对应 TIME+ 27,25；STIME 00:41 = 起跑约 27 分钟前。）
+
+三个信息值得注意：
+
+- PPID 是 1：原始终端没了，任务被 1 号进程收养（9.1.3 说的孤儿进程），没人管着它，会一直烧下去。
+- CMD 只写 `bash`，语焉不详——这时查完整命令行：`cat /proc/1938086/cmdline`（9.6.4 的档案室派上用场）。
+- C 列 99：单核吃满的典型读数（top 的 100.0 按一核算）。
 
 **第三步：决策与处置**（1 分钟）
 
 三个选项按优先级评估：
 
-1. 这是什么任务？我认识它吗？如果是自己的实验脚本（本例就是 8.5.3 的同款循环，写崩了），可以直接杀。
-2. 如果是业务进程——**先 TERM 后 KILL**：`kill 2468`，等 5 秒确认；杀不掉再 `kill -9 2468`。
+1. 这是什么任务？我认识它吗？如果是自己的实验脚本（比如动手练习 6 里造的那个死循环），可以直接杀。
+2. 如果是业务进程——**先 TERM 后 KILL**：`kill 1938086`，等 5 秒确认；杀不掉再 `kill -9 1938086`。
 3. 如果是 systemd 托管的服务，正确动作是 `systemctl restart 服务名`（详见第 13 章），而不是裸杀进程——杀了它，systemd 会按 unit 配置重启或放弃，现场不可控。
 
-本例处置：
+本例按"自己的实验脚本"处置（输出预期写在注释里，不另贴假输出）：
 
 ```bash
-kill 2468         # 先 TERM；没有捕获TERM习惯的业务程序给它 5 秒；确认不退再 kill -9
-sleep 3
-ps -fp 2468       # 输出为空 = 已退出
-top              # 再看头部：load 开始往下走
+kill 1938086            # 先 TERM
+sleep 5
+ps -fp 1938086          # 输出只剩表头 = 已退出；还赖着就 kill -9 1938086
+top                     # 复查：us 从 50.0 掉回 ~25.0（还剩一个 bash），load 开始往下走
 ```
+
+处置效果的算术预期：杀掉一个，只剩 1 核满载，us 回落到 25 左右——头部与列表再次互相印证。
 
 **第四步：复盘记录**（2 分钟）。kill 完不算完，SRE 的闭环是「写下来」：什么进程、谁拉的、为什么跑飞、怎么处置的、下次怎么防（改成有退出条件的脚本、丢 tmux 里盯着跑、或者交给 systemd 托管）。没有这条，下次同样的事还会发生。
 
@@ -627,27 +760,24 @@ top              # 再看头部：load 开始往下走
 
 这一章把镜头从文件转向进程，四件事请带走：
 
-1. **进程是跑着的程序**，靠 PID 认人、靠 PPID 找爹；fork + exec 两步诞生新进程；`ps aux`（BSD 风格，看 CPU/内存）和 `ps -ef`（System V 风格，看父子关系）是两大快照工具，STAT 状态码表（R/S/D/T/Z + s/+/&lt;、N）要会念。
-2. **top 的读法**：头部三行（负载/任务/CPU）比进程列表更重要；load average 要和 CPU 核数比，load 高不等于 CPU 忙，先排 I/O；P/M/1 三个快捷键覆盖日常。
-3. **信号的礼仪**：先 TERM（15）后 KILL（9），HUP 用于优雅重载；killall 按名杀、pkill 按模式杀，杀前先 `pgrep` 预演；生产上 systemd 托管的服务用 systemctl 管理。
+1. **进程是跑着的程序**，靠 PID 认人、靠 PPID 找爹；fork + exec 两步诞生新进程；`ps aux`（BSD 风格，看 CPU/内存，注意开头一排方括号是内核线程，往下翻才是服务）和 `ps -ef`（System V 风格，看父子关系）是两大快照工具，STAT 状态码表（R/S/D/T/I/Z + s/+/&lt;、N）要会念。
+2. **top 的读法**：头部五行（负载/任务/CPU/内存/swap）比进程列表更重要；load average 要和 CPU 核数比，load 高不等于 CPU 忙，先排 I/O；头部与列表要互相印证（两个 100% × 4 核 = us 50%）；P/M/1 三个快捷键覆盖日常。
+3. **信号的礼仪**：先 TERM（15）后 KILL（9），HUP 用于优雅重载；真机演示里 `kill` 之后 ps 只剩表头就是杀干净了；killall 按名杀、pkill 按模式杀，杀前先 `pgrep` 预演；生产上 systemd 托管的服务用 systemctl 管理。
 4. **任务与终端解耦**：`&`、Ctrl-Z、`jobs`/`fg`/`bg` 是入门，`nohup`/`setsid`/`disown` 保命，tmux 提供完整的工作现场；叠加 InstaBox 的 exec 10 分钟上限，「后台 + 日志 + tail」是本书环境的标准长任务姿势。free -h 只看 available、vmstat 1 5 看 r/b/si/so、iostat 看 %util/await、dmesg 看内核大事——这套组合够你应对九成日常巡检。
 
 ## 动手练习
 
-1. **认进程**：在云电脑上运行 `ps aux`，挑出 PID 最小的 3 个进程和 1 号进程，分别说明它们的 USER 和 COMMAND；再用 `ps -ef --forest` 确认 1 号进程是谁。
-2. **读 top**：运行 `top`，记录此刻的 load average 三个数、%Cpu(s) 各字段值；按 `1` 展开每核，看看 CPU 负载铺在几个核上；按 `M` 找出吃内存最多的进程，记下它的 RES 值。退出后画一张「头部三行速查卡」。
+1. **认进程**：在云电脑上运行 `ps aux | head -15`，找出 1 号进程和 2 号进程的 COMMAND，说明方括号名字是什么身份；再用 `ps aux | grep -v "]"` 往下翻，找到一个真正装出来的服务进程（如 sshd、nginx），写出它的 USER 和 PID。
+2. **读 top**：运行 `top`，记录此刻的 load average 三个数、%Cpu(s) 各字段值、Tasks 行五个计数；按 `1` 展开每核，看看 CPU 负载铺在几个核上；按 `M` 找出吃内存最多的进程，记下它的 RES 值。退出后画一张「头部五行速查卡」。
 3. **状态码**：用 `sleep 1000 &` 丢一个后台任务，`jobs` 看它的状态；Ctrl-Z 挂起它，看 `ps` 里 STAT 变什么；再用 `bg %1` 让它复活，`kill %1` 收尾。
-4. **长任务实战**：按 8.5.3 的写法，用 nohup 跑一个向 `/data/home/ex08.log` 写 30 行带时间戳的循环（每次间隔 3 秒），启动后立刻断开 SSH 重连，用 `tail -f` 看 10 秒，Ctrl-C 退出查看；任务跑完后用 `wc -l` 验证行数。
-5. **tmux 入门**：`tmux new -s book8`，在里面跑一个 `sleep 600`；Ctrl-b d 分离，`tmux ls` 确认会话还在；退出 SSH 再重连，`tmux attach -t book8` 接回现场；最后 Ctrl-b d 分离后 `tmux kill-session -t book8` 清理。
-6. **综合排障演练**：故意用 `bash -c 'while :; do :; done' &` 造一个吃满一核的进程，top 确认它，用 8.7 节四步法定位、处置、并在 `/data/home/ex08-report.txt` 写下复盘（进程名、PID、来源判断、处置方式、防再发）。
+4. **长任务实战**：按 9.5.3 的写法，用 nohup 跑一个向 `/data/home/ex09.log` 写 30 行带时间戳的循环（每次间隔 3 秒），启动后立刻断开 SSH 重连，用 `tail -f` 看 10 秒，Ctrl-C 退出查看；任务跑完后用 `wc -l` 验证行数。
+5. **tmux 入门**：`tmux new -s book9`，在里面跑一个 `sleep 600`；Ctrl-b d 分离，`tmux ls` 确认会话还在；退出 SSH 再重连，`tmux attach -t book9` 接回现场；最后 Ctrl-b d 分离后 `tmux kill-session -t book9` 清理。
+6. **综合排障演练**：故意用 `bash -c 'while :; do :; done' &` 造一个吃满一核的进程，top 确认它，用 9.7 节四步法定位、处置、并在 `/data/home/ex09-report.txt` 写下复盘（进程名、PID、来源判断、处置方式、防再发）。
 
 > **参考答案**：
-> 1. PID 1 在 Debian 13 是 systemd（`/sbin/init` 软链或 systemd 本体）；小 PID 进程多为 systemd 拉起的系统服务（journald、dbus 等），USER 多为 root 或系统账户。`ps -ef --forest` 中 PID 1 位于最顶端。
-> 2. 4 核机器 load 3 个数都 < 4 即健康；id 高说明空闲；按 `M` 的 %MEM 列找内存大户（多半是 node 或 dockerd），RES 是它的实际物理内存。
+> 1. 1 号 COMMAND 是 `/sbin/init`（systemd 的别名，详见第 13 章）；2 号 `[kthreadd]` 是内核线程的祖宗——方括号名字全是内核线程，不是装出来的程序。`grep -v "]"` 把含方括号的行滤掉后，剩下的才是服务与用户进程：陆续出现 journald、sshd、nginx 等，USER 多为 root 或系统账户。
+> 2. 4 核机器 load 三个数都 < 4 即健康（参考 9.3 真机读数 2.07/2.42/2.25，平稳且回落）；id 高说明空闲；按 `M` 的 %MEM 列找内存大户，RES 是它的实际物理内存。速查卡五行的关键词：负载三数比核数、Tasks 看僵尸、%Cpu 看 us/id/wa、内存看 used/buff/cache、Swap 看有没有在换页。
 > 3. `sleep 1000 &` 默认 STAT 是 S（Sleeping）；Ctrl-Z 后变 T（Stopped）；`bg %1` 后回到 Running 但仍在后台（ps 显示 S/R，jobs 显示 Running）；`kill %1` 用默认 TERM 收掉。
 > 4. 关键点：日志路径落在 `/data/home`（持久盘，别用系统盘）；`tail -f` 的 Ctrl-C 只退出查看不杀任务；`wc -l` 应为 30。
-> 5. `tmux ls` 显示 `book8: 1 windows (created ...)`；detach 后 sleep 600 继续在跑；attach 后现场原样；最后用 kill-session 收尸，别让僵尸会话越攒越多。
-> 6. `while :; do :; done` 是经典烧核循环，%CPU 接近 100；四步法：top 定位 → `ps -fp PID` 确认（PPID 与 CMD）→ 决策（本例是实验进程，TERM 即可，bash 默认不吃捕获信号，观察不到退出迹象再升级 -9）→ 复盘落盘。体会「先礼后兵」和「systemd 服务别裸杀」两个原则。
-
-
-
+> 5. `tmux ls` 显示 `book9: 1 windows (created ...)`；detach 后 sleep 600 继续在跑；attach 后现场原样；最后用 kill-session 收尸，别让僵尸会话越攒越多。
+> 6. `while :; do :; done` 是经典烧核循环，%CPU 接近 100；四步法：top 定位 → `ps -fp PID` 确认（PPID 与 CMD）→ 决策（本例是实验进程，TERM 即可，不退再升级 -9）→ 复盘落盘。体会「先礼后兵」和「systemd 服务别裸杀」。
