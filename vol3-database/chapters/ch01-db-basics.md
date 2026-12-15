@@ -1,4 +1,4 @@
----
+﻿---
 title: "第 1 章 数据库是什么：从记账本到 MariaDB"
 sidebarTitle: "第 1 章 数据库是什么"
 ---

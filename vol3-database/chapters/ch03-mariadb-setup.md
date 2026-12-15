@@ -1,4 +1,4 @@
----
+﻿---
 title: "第 3 章 安装与初识 MariaDB"
 sidebarTitle: "第 3 章 MariaDB 安装"
 ---

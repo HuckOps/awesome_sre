@@ -1,4 +1,4 @@
----
+﻿---
 title: "第 9 章 Redis 入门：给服务装上高速缓存"
 sidebarTitle: "第 9 章 Redis 入门"
 ---

@@ -1,4 +1,4 @@
----
+﻿---
 title: "第 14 章 综合实战：nginx + MariaDB 部署 WordPress"
 sidebarTitle: "第 14 章 WordPress 实战"
 ---
@@ -31,7 +31,7 @@ sidebarTitle: "第 14 章 WordPress 实战"
 
 ```mermaid
 flowchart TD
-    U["浏览器<br/>打开 http://<主机>:8082"] -->|"① HTTP 请求"| N["nginx · 前台<br/>listen 8082"]
+    U["浏览器<br/>打开 http://主机:8082"] -->|"① HTTP 请求"| N["nginx · 前台<br/>listen 8082"]
     N -->|"② 静态文件自己端"| F["/srv/wordpress<br/>图片 · CSS · JS"]
     N -->|"③ .php 递后厨"| P["PHP-FPM · 后厨<br/>执行 PHP 代码"]
     P -->|"④ 查数据"| M["MariaDB<br/>wordpress 库"]
@@ -646,6 +646,8 @@ flowchart TD
 ```
 
 三条回滚预案再单独强调：**nginx 配置**——改前 `cp wordpress wordpress.bak`，回滚就是拷回去 + `nginx -t && systemctl reload nginx`；**wp-config.php**——改前同样 cp 一份 .bak，口令改错时秒回；**数据库**——恢复第 4 章的 dump 或用 binlog 做时间点恢复（4.5 节、第 13 章）。成本小账一句：本章全部在既有机器上完成，**新增成本 0 元**（WordPress 软件与证书本身免费；若为站点单独开一台 1C1G VPS，约每月 20~40 元，价位表见卷 2 第 15 章）。
+
+**下一章预告**：站点上线只是「能用了」，还差「能扛多少」这个数字。第 15 章请出压测工具 ab，对 8081 静态演示站与本章的 8082 WordPress 各压一轮——你会亲眼看到动态页与静态页 QPS 差出一个数量级，学会找并发拐点、按定位链查瓶颈，最后为这套站点交出全卷第七件交付物：一份压测报告。本章搭好的台子，下一章来测容量。
 
 <br />
 

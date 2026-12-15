@@ -1,4 +1,4 @@
----
+﻿---
 title: "附录 B 数据库事故 30 坑"
 sidebarTitle: "附录 B 事故 30 坑"
 ---
@@ -125,6 +125,19 @@ mariadb -u root -e "SHOW DATABASES;"       # ③ 连得上、可服务吗
 - **Too many connections 时先别急着改 max_connections**：上限调大只是把坑挖深，泄漏的连接照样填满。先 `SHOW FULL PROCESSLIST` 看连接都是谁、在干什么——一排 Sleep 就是应用的锅，一排长查询就是慢 SQL 的锅（回 B.4）。
 - **1045 的隐藏分支**：root 在 Debian 上走 unix_socket 认证（3.4 节），用「mariadb -u root -p」反而报 1045/1698——这不是密码忘了，是认证方式认的是「你是哪个系统用户」。
 
+「能连上」与「连得上」之间隔着四层墙——「远程连不上 3306」时自外向内逐层打穿，哪层先失败查哪层：
+
+| 墙 | 谁在管 | 用什么探 |
+| --- | --- | --- |
+| ① 云安全组 | 云控制台 | 外部视角 `nc -zv -w 3 公网IP 3306`（卷 2 第 12 章） |
+| ② 系统防火墙 | ufw / iptables | `ufw status verbose`（卷 1 第 16 章） |
+| ③ 监听地址 | 服务自身配置 | `ss -tulnp \| grep 3306` + `SHOW VARIABLES LIKE 'bind_address';` |
+| ④ 账号来源 | mysql.user 的 host 列 | `SELECT User,Host FROM mysql.user;` |
+
+> 「refused」与「denied」的分水岭值得背下来：refused / timeout 说明包还没被数据库接住，问题在墙（B.1 第 1、4 条）；Access denied 说明数据库接住了、账号层拒绝了你，问题在钥匙（B.1 第 2 条）。一句话记住：**refused 查墙，denied 查卡**。
+
+> **SRE 贴士**：验证三连（is-active → ss → SHOW DATABASES）要练成本能：它 10 秒内把「库没起」「端口没听」「数据层有错」三种病分开——三种病的下一站完全不同，走错了组就白查半小时。
+
 ## B.2 SQL 与数据类（5 条）
 
 **这一节解决什么问题：语句写错、数据存坏、结构误读——第 3 层的五件日常。** SQL 基础在第 2 章，字符集链路在第 3 章 3.8 节。
@@ -148,6 +161,15 @@ SQL 与数据类报错码对号入座：
 | 1406 | Data too long：超过列宽 | 第 1 条（类型选型见第 2 章） |
 | 1175 | safe updates 红牌：无主键条件改删被拒 | 第 5 条（安全三习惯见附录 A A.1） |
 
+B.2 起手式（先确认「连的是哪本账、表长什么样」，再谈对错）：
+
+```bash
+mariadb -u root -e "SELECT DATABASE(); SHOW TABLES;"          # ① 在哪本账、有哪些表
+mariadb -u root -e "SHOW CREATE TABLE book_shop.orders\G"     # ② 表结构原文（含字符集与 collation）
+```
+
+> **SRE 贴士**：`SHOW CREATE TABLE` 是本组的万能钥匙——列名对不对（1054）、字符集是什么（乱码）、collation 是什么（排序乱）、AUTO_INCREMENT 计到几（断号疑云），一张建表原文全答了。接手任何陌生表，先看它再写第一句 SQL。
+
 本组三坑深挖：
 
 - **乱码要查的是「整条链」而不是一处**：客户端连接 → 会话字符集 → 库默认 → 表定义，四处任何一处不是 utf8mb4，emoji 就死在那一站。`SHOW VARIABLES LIKE 'character%'` 一屏看完连接侧，`SHOW CREATE TABLE` 一眼看完表侧——两句 SQL 是第 3 章留下的「核查手段」。
@@ -169,6 +191,23 @@ SQL 与数据类报错码对号入座：
 > **警告**：生产库上执行 `PURGE BINARY LOGS`、调小 binlog 过期参数这类「删流水」操作，必须**双人复核**：一人报要删的文件名/时间点，另一人对照 `SHOW BINARY LOGS;` 与最近一次全量备份的时间逐条确认后，才许执行。流水删错一页，那段时间的数据就永远回不来了——这不是修辞，是 PITR 的物理边界。
 
 > **SRE 贴士**：没演练过的恢复方案等于没有方案。第 13 章的演练记录要写清「什么时间、删了什么、恢复了多久、数据对没对上」——真刀真枪演练一次的收益，超过读十遍备份文档；出事当夜你靠的是肌肉记忆，不是现翻文档。
+
+恢复演练四连（每季度至少完整跑一轮，第 13 章的肌肉记忆）：
+
+```bash
+ls -lh /data/backup/mysql/ | tail -3                        # ① 最近备份都在吗、多大
+zcat all-2026-12-15.sql.gz | grep -c 'Dump completed'       # ② 备份完整吗（=1 才算过）
+mariadb -u root -p -e "CREATE DATABASE IF NOT EXISTS drill_test;"   # ③ 建演练库（绝不动生产库）
+zcat all-2026-12-15.sql.gz | mariadb -u root -p drill_test  # ④ 真导一遍，SELECT COUNT(*) 对账
+```
+
+> ④ 的结论只有两种：「恢复成功，用时 X 分钟」或「恢复失败，卡在第 X 步」——两种都要写进演练记录。写不出用时数字的恢复方案，等于没有方案。
+
+本组三坑深挖：
+
+- **「恢复后数据少」先对账再猜**：把「备份完成时刻、出事时刻、恢复到的时刻」三个时间点写在纸上，缺哪段补哪段——快照之后到出事之前的缺口，只能靠 binlog 重放（PITR）补，这就是第 4 章说的「存档 + 录像」两条腿缺一不可。
+- **MyISAM 混装是 --single-transaction 的天敌**：参数只对 InnoDB 生效，库里只要混着一张 MyISAM 表，dump 到它时照样锁表。`SHOW TABLE STATUS` 的 Engine 列排查一遍，是定备份策略前的必修作业。
+- **binlog 与备份是「两条命」不是「一条命」**：两者同住一块盘，盘坏一起陪葬。第 13 章的部署要点：备份送异机（rsync），binlog 也送异机——异机才叫灾备，同机换个目录只是自我安慰。
 
 ## B.4 性能类（5 条）
 
@@ -196,6 +235,19 @@ mariadb -u root -e "EXPLAIN SELECT * FROM orders WHERE customer_phone='138000012
 - **EXPLAIN 的 rows 是估算值不是精确值**：它来自统计信息，统计信息会过期。看到 rows 离谱先别骂 SQL，`ANALYZE TABLE` 让优化器重新数一遍，常常「免费治好」。
 - **深分页的病根是「翻过去再扔掉」**：OFFSET 100 万意味着数据库真的翻了 100 万行才给你 20 行。游标分页（记住上次位置）把「翻 100 万」变成「从上次的位置接着走」，翻到多深都不变慢。
 
+PROCESSLIST 速读（第一现场的两列最值钱）：
+
+| 列 | 看什么 | 对应坑 |
+| --- | --- | --- |
+| `Time` | 已跑了多少秒 | 秒级以上的 SELECT / 未提交事务 = 嫌疑人（B.4 第 1 条） |
+| `State` | 卡在哪一步 | `Waiting for table metadata lock` = 被长事务/DDL 堵（B.2 第 5 条） |
+| `Info` | 在跑什么 SQL | 原文记下来，接去 EXPLAIN（B.4 第 2 条） |
+| `Command` | 连接状态 | 一排 `Sleep` = 连接泄漏（B.1 第 6 条） |
+
+> **SRE 贴士**：KILL 之前先抄下 Info 列原文——它既是复盘的证据，也是判断「这条能不能杀」的依据：一条跑到一半的大批处理，杀了可能比不杀更糟。止损的完整姿势是「抄现场 → KILL → 看队列消化 → 复盘」。
+
+> **SRE 贴士**：EXPLAIN 是只读的，生产库随便跑——它是排障工具里少有的「零风险 probe」。慢了先 EXPLAIN，别先改参数：参数动对了是运气，动错了是新一轮事故。
+
 ## B.5 复制类（4 条）
 
 **这一节解决什么问题：主从复制断线、延迟、错位——「看哪个线程停了」是排障的坐标系。** 三线程模型与接线全流程在第 7 章，延迟采集在第 8 章。
@@ -219,6 +271,26 @@ flowchart TD
 
 > **SRE 贴士**：复制排障先看「哪个线程停了」：IO 线程停了查网络、账号、bind-address（收不到小票）；SQL 线程停了查数据不一致（誊不下去）。「看线程」比一句笼统的「复制坏了」精确十倍——这个坐标系来自第 7 章的三线程模型。巡检口诀「两个 Yes、一个 0、一个 0」背熟，异常一眼现形。
 
+四个关键项全表（健康值写死，别凭感觉）：
+
+| 关键项（MariaDB 列名） | MySQL 8 的叫法 | 健康值 |
+| --- | --- | --- |
+| `Slave_IO_Running` | Replica_IO_Running | Yes |
+| `Slave_SQL_Running` | Replica_SQL_Running | Yes |
+| `Seconds_Behind_Master` | Seconds_Behind_Source | 0（或个位数） |
+| `Last_Errno` | Last_Errno | 0 |
+
+接线前后的检查清单（第 7 章流程的压缩版，逐条打勾再按 START）：
+
+| 检查项 | 命令 | 想看到 |
+| --- | --- | --- |
+| server_id 不撞号 | `SHOW VARIABLES LIKE 'server_id';`（两台各跑） | 两个不同的数 |
+| 复制账号就位 | `SHOW GRANTS FOR 'repl'@'…';` | GRANT REPLICATION SLAVE |
+| 全量快照带坐标 | 备份文件头 `grep -i master_data` | CHANGE MASTER TO 注释便签 |
+| 主库 binlog 开着 | 主库 `SHOW BINARY LOGS;` | 列出流水文件而非报 1381 |
+
+延迟排查三步动线：① 看趋势——监控曲线上阶跃式跳大查大事务/大表导入，缓涨式拉大查重放能力不足；② 看 Last_Errno——非 0 回第 4 条；③ 看从库负载——大备份/大查询挪走（第 7 章 7.9 节讲过「备份挪从库」的收益与代价）。
+
 ## B.6 Redis 类（5 条）
 
 **这一节解决什么问题：Redis 的连接、落盘、卡顿、雪崩——单线程的世界里，一条慢命令就是一次全店打烊。** 安装与五类型在第 9 章，穿透/击穿/雪崩在第 10 章，持久化在第 11 章。
@@ -238,6 +310,28 @@ INFO persistence 关键字段速读（持久化健康就认这三行）：
 | `rdb_last_bgsave_status` | ok | 上次快照拍成了吗 |
 | `rdb_changes_since_last_save` | 越小越好 | 快照之后攒了多少改动没落袋 |
 | `aof_last_write_status` | ok（开 AOF 时） | 流水还写得进吗 |
+
+内存与连接两张小体检页（思路与第 8 章数据库版同款）：
+
+| 字段 | 来自 | 怎么用 |
+| --- | --- | --- |
+| `used_memory_human` / `maxmemory` | INFO memory | 体重与上限；maxmemory 为 0 = 没上限，迟早吃穿系统内存 |
+| `mem_fragmentation_ratio` | INFO memory | 约 1.0 最理想，明显大于 1 = 碎片多 |
+| `connected_clients` / `maxclients` | INFO clients | 连接数水位 = 两者相除，告警线与第 8 章一致 |
+
+本组三坑深挖：
+
+- **MISCONF 不是「写入失败」，是「主动拒写」**：Redis 发现快照拍不出来就停写，用保险丝保护数据一致性——所以解法永远是清盘/修权限，让落盘恢复后写入自动放行；用「关掉 stop-writes-on-bgsave-error」硬顶等于拆了保险丝继续过载，生产禁用此念头。
+- **雪崩的第一现场在 DB 侧**：命中率跳水（INFO stats）、DB 的 Threads_connected 抬头（第 8 章）、慢日志开始进账——三处同时出现就是第 10 章的雪崩表现。应急是给 DB 限流降压，根治是 TTL 加随机抖动 + 重启后预热。
+- **大键是慢性病**：单个几 MB 的值，每次读写都占着单线程的「出餐口」。定期用 SCAN 分批摸一遍键与大小分布（第 9、11 章），比出事后查「突然卡顿」省心得多。
+
+危险命令最小命令面（第 9 章思路：用不到的命令，干脆让它不可用）：
+
+```ini
+# /etc/redis/redis.conf —— 改完 systemctl restart redis-server 生效
+rename-command FLUSHALL ""
+rename-command FLUSHDB ""
+```
 
 B.6 起手式（三连判断「活没活、写不写得进、盘还有没有」）：
 
@@ -267,7 +361,15 @@ history | tail -n 20
 # 输出示例：凌晨 02:10 有一条 mariadb 登录——有人登库「补数」
 ```
 
-③ 分层测——按总图自上而下：`systemctl is-active mariadb` 活着、能连上、SQL 不报错，停在第 4 层**性能**，翻 B.4。
+③ 分层测——按总图自上而下，三条 10 秒命令走完前三层：
+
+```bash
+systemctl is-active mariadb                      # 第 1 层：活着
+mariadb -u root -e "SHOW DATABASES;"             # 第 2–3 层：连得上、语句不报错
+mariadb -u root -e "SHOW FULL PROCESSLIST;"      # 第 4 层：谁占着窗口 —— 现象应在这里
+```
+
+> 三连全绿但站点仍慢，说明问题落在第 4 层性能，翻 B.4 第 1 条「突然整体变慢」。
 
 ④ 找证据——谁占着窗口不放：
 
@@ -285,9 +387,13 @@ tail -n 20 /var/lib/mysql/book-slow.log
 ```bash
 mariadb -u root -e "KILL 42;"     # 止血：掐掉长事务的连接（id 为示例）
 mariadb -u root -e "SHOW FULL PROCESSLIST;"   # 复核：队列开始消化
+curl -s -o /dev/null -w 'ttfb=%{time_starttransfer}s\n' http://127.0.0.1:8081/
+# ttfb=0.11s —— 恢复正常，收工
 ```
 
 复盘结论（写进 runbook）：补数脚本 `BEGIN` 之后忘了 `COMMIT`，草稿占着锁过了一夜。防复发动作：补数脚本一律包事务、用完即提交（第 2 章纪律）；`SHOW FULL PROCESSLIST` 进每日巡检（第 8 章）；「长事务」列入值班交接必查项。
+
+同一场事故，如果走的是「没演练、没流程」的路线：现场靠记忆瞎猜、KILL 前没抄 Info 原文、想恢复时才发现上次全量备份是一周前的、binlog 还没开——止损时间从 10 分钟变成 10 小时。这就是 B.3 贴士那句「没演练过的恢复方案等于没有方案」的全部含义。
 
 ## 复盘：把每一次事故变成一条 runbook
 
@@ -310,5 +416,13 @@ runbook 模板（一次一坑，写完入库，下次照单抓药）：
 防复发：<配置/流程改动，验收命令>
 出处：卷3 附录 B 第 N 条；变更单 <日期或链接>
 ```
+
+数据库排障三条铁律（30 坑里每一条都能归到其中之一，贴在工位上）：
+
+1. **先问变更，再动手**——「最近改了什么」比「哪里坏了」更接近答案（五步法的第 ② 步）；
+2. **先止损，再根治**——KILL、切流、回滚，永远排在调参数之前；
+3. **先备份，再恢复**——恢复动作的第一步是备份现状；没演练过的方案等于没有方案。
+
+三卷附录的分工最后说一遍：卷1 附录 A 管单机（文件、进程、磁盘、systemd、备份），卷2 附录 A 管机器与网络（探测、DNS、TLS、SSH、反代、监控），卷2 附录 B 管网络 50 坑，本附录管「数据与中间件」的 30 坑。数据层出事时，往往两条附录要一起翻：先在这里定位到「数据库的哪一层」，再回卷2 附录 A 查「包到数据库的路上」。
 
 > **SRE 贴士**：附录 A 管命令，本附录管思路，你自己的 runbook 管「你们家」的坑。三条腿都齐了，凌晨的告警才叫「按流程走」，而不叫「靠勇气上」。数据库的事故有一条铁律贯穿全书：**数据丢了很难找回来，所以备份、演练、双人复核这三件事，永远排在「跑得快」前面。**
